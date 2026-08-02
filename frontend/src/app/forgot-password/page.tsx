@@ -1,0 +1,94 @@
+"use client";
+
+import { useState } from "react";
+import Link from "next/link";
+import { apiFetch } from "@/lib/api";
+import { Sparkles, Loader2, AlertCircle, CheckCircle, ArrowLeft } from "lucide-react";
+
+export default function ForgotPasswordPage() {
+  const [email, setEmail] = useState("");
+  const [error, setError] = useState("");
+  const [success, setSuccess] = useState("");
+  const [loading, setLoading] = useState(false);
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!email.trim()) return;
+
+    setError("");
+    setSuccess("");
+    setLoading(true);
+
+    try {
+      const res = await apiFetch<{ success: boolean; message: string }>("/auth/forgot-password", {
+        method: "POST",
+        body: JSON.stringify({ email }),
+      });
+
+      if (res.success) {
+        setSuccess(res.message || "Reset link sent! Please check your email inbox.");
+      }
+    } catch (err: any) {
+      setError(err.message || "Failed to submit request.");
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  return (
+    <div className="w-full max-w-md p-8 rounded-2xl glass-card border border-gray-800 space-y-6">
+      <div className="text-center space-y-2">
+        <div className="w-12 h-12 rounded-2xl bg-gradient-to-tr from-indigo-600 to-violet-500 flex items-center justify-center shadow-lg shadow-indigo-500/25 mx-auto">
+          <Sparkles className="w-6 h-6 text-white" />
+        </div>
+        <h2 className="text-2xl font-bold text-white">Reset Password</h2>
+        <p className="text-xs text-gray-400">
+          Enter your email and we&apos;ll send you a password reset link
+        </p>
+      </div>
+
+      {error && (
+        <div className="p-4 rounded-xl bg-red-500/10 border border-red-500/20 text-red-400 text-xs flex items-center gap-2.5">
+          <AlertCircle className="w-4 h-4 text-red-400 shrink-0" />
+          <span>{error}</span>
+        </div>
+      )}
+
+      {success && (
+        <div className="p-4 rounded-xl bg-emerald-500/10 border border-emerald-500/20 text-emerald-400 text-xs flex items-center gap-2.5">
+          <CheckCircle className="w-4 h-4 text-emerald-400 shrink-0" />
+          <span>{success}</span>
+        </div>
+      )}
+
+      <form onSubmit={handleSubmit} className="space-y-4">
+        <div className="space-y-1.5">
+          <label className="text-xs font-semibold text-gray-400">Email Address</label>
+          <input
+            type="email"
+            required
+            className="w-full bg-gray-900 border border-surface-border rounded-xl px-4 py-2.5 text-sm text-white placeholder-gray-600 focus:outline-none focus:border-indigo-500 transition-colors"
+            placeholder="you@example.com"
+            value={email}
+            onChange={(e) => setEmail(e.target.value)}
+          />
+        </div>
+
+        <button
+          type="submit"
+          disabled={loading}
+          className="w-full py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-sm font-bold text-white shadow-lg shadow-indigo-600/30 transition-all flex items-center justify-center gap-2"
+        >
+          {loading && <Loader2 className="w-4 h-4 animate-spin" />}
+          <span>Send Reset Link</span>
+        </button>
+      </form>
+
+      <div className="text-center">
+        <Link href="/login" className="text-xs text-gray-400 hover:text-white font-medium inline-flex items-center gap-1.5">
+          <ArrowLeft className="w-3.5 h-3.5" /> Back to Sign In
+        </Link>
+      </div>
+    </div>
+  );
+}

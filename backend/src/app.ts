@@ -1,0 +1,90 @@
+import "express-async-errors"; // must be imported before routes so thrown errors in async handlers reach errorHandler
+import express, { Application } from "express";
+import helmet from "helmet";
+import cors from "cors";
+import cookieParser from "cookie-parser";
+import morgan from "morgan";
+import pinoHttp from "pino-http";
+import mongoose from "mongoose";
+
+import { env } from "@config/env";
+import { logger } from "@utils/logger";
+import { globalLimiter } from "@middleware/rateLimit";
+import { notFoundHandler, errorHandler } from "@middleware/errorHandler";
+import authRoutes from "@modules/auth/auth.routes";
+import profileRoutes from "@modules/profile/profile.routes";
+import resumeRoutes from "@modules/resume/resume.routes";
+import analysisRoutes from "@modules/analysis/analysis.routes";
+import mlRoutes from "@modules/ml/ml.routes";
+import ragRoutes from "@modules/rag/rag.routes";
+import careerRoutes from "@modules/career/career.routes";
+import githubRoutes from "@modules/github/github.routes";
+import interviewRoutes from "@modules/interview/interview.routes";
+import analyticsRoutes from "@modules/analytics/analytics.routes";
+import notificationRoutes from "@modules/notification/notification.routes";
+import settingsRoutes from "@modules/settings/settings.routes";
+import adminRoutes from "@modules/admin/admin.routes";
+import jobTrackerRoutes from "@modules/job-tracker/jobTracker.routes";
+
+export function createApp(): Application {
+  const app = express();
+
+  app.set("trust proxy", 1); // needed for correct req.ip / rate limiting behind Render/Vercel proxies
+
+  app.use(helmet());
+  app.use(
+    cors({
+      origin: env.CLIENT_URL,
+      credentials: true,
+    })
+  );
+  app.use(express.json({ limit: "2mb" }));
+  app.use(express.urlencoded({ extended: true }));
+  app.use(cookieParser());
+  app.use(pinoHttp({ logger }));
+  if (env.NODE_ENV !== "production") app.use(morgan("dev"));
+  app.use(globalLimiter);
+
+  app.get("/health", (_req, res) => {
+    res.status(200).json({ success: true, status: "ok", timestamp: new Date().toISOString() });
+  });
+
+  app.get("/readiness", (_req, res) => {
+    const isDbConnected = mongoose.connection.readyState === 1;
+    if (isDbConnected) {
+      res.status(200).json({
+        success: true,
+        status: "ready",
+        database: "connected",
+        timestamp: new Date().toISOString(),
+      });
+    } else {
+      res.status(503).json({
+        success: false,
+        status: "degraded",
+        database: "disconnected",
+        timestamp: new Date().toISOString(),
+      });
+    }
+  });
+
+  app.use("/api/v1/auth", authRoutes);
+  app.use("/api/v1/profile", profileRoutes);
+  app.use("/api/v1/resumes", resumeRoutes);
+  app.use("/api/v1/analysis", analysisRoutes);
+  app.use("/api/v1/ml", mlRoutes);
+  app.use("/api/v1/rag", ragRoutes);
+  app.use("/api/v1/career", careerRoutes);
+  app.use("/api/v1/github", githubRoutes);
+  app.use("/api/v1/interview", interviewRoutes);
+  app.use("/api/v1/analytics", analyticsRoutes);
+  app.use("/api/v1/notifications", notificationRoutes);
+  app.use("/api/v1/settings", settingsRoutes);
+  app.use("/api/v1/admin", adminRoutes);
+  app.use("/api/v1/jobs", jobTrackerRoutes);
+
+  app.use(notFoundHandler);
+  app.use(errorHandler);
+
+  return app;
+}
