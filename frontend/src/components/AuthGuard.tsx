@@ -9,6 +9,7 @@ import { CommandPalette } from "./CommandPalette";
 import { Loader2 } from "lucide-react";
 
 const PUBLIC_ROUTES = [
+  "/",
   "/login",
   "/signup",
   "/forgot-password",
@@ -28,68 +29,75 @@ export function AuthGuard({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     if (!authInitialized) return;
 
-    const isPublicRoute = PUBLIC_ROUTES.includes(pathname);
-    const isOnboardingRoute = pathname === "/onboarding";
+    const isPublic = PUBLIC_ROUTES.includes(pathname);
+    const isOnboarding = pathname === "/onboarding";
 
     if (!user) {
-      // Unauthenticated users are only allowed on public routes
-      if (!isPublicRoute) {
+      // Unauthenticated users can only view public routes
+      if (!isPublic) {
         router.replace("/login");
       }
     } else {
       // Authenticated users
       if (!user.onboarding?.completed) {
-        // Must complete onboarding first
-        if (!isOnboardingRoute) {
+        // If onboarding is not completed, redirect to /onboarding unless already there
+        if (!isOnboarding && pathname !== "/") {
           router.replace("/onboarding");
         }
       } else {
-        // Onboarding complete: Cannot access auth pages or onboarding page
-        if (isPublicRoute || isOnboardingRoute) {
+        // If onboarding is complete, prevent access to login/signup/onboarding
+        if (pathname === "/login" || pathname === "/signup" || isOnboarding) {
           router.replace("/dashboard");
         }
       }
     }
   }, [user, authInitialized, pathname, router]);
 
-  // Loading indicator on startup
+  // Loading state during auth check
   if (!authInitialized) {
     return (
-      <div className="min-h-screen w-full flex flex-col items-center justify-center bg-[#0b0f19] space-y-4">
-        <Loader2 className="w-8 h-8 text-indigo-500 animate-spin" />
-        <p className="text-xs text-gray-400 font-medium tracking-wide">
+      <div className="min-h-screen w-full flex flex-col items-center justify-center bg-slate-50 dark:bg-[#0b0f19] space-y-4">
+        <Loader2 className="w-8 h-8 text-indigo-600 dark:text-indigo-500 animate-spin" />
+        <p className="text-xs text-slate-500 dark:text-gray-400 font-medium tracking-wide">
           Initializing Career Copilot...
         </p>
       </div>
     );
   }
 
-  const isPublicRoute = PUBLIC_ROUTES.includes(pathname);
-  const isOnboardingRoute = pathname === "/onboarding";
+  const isPublic = PUBLIC_ROUTES.includes(pathname);
+  const isOnboarding = pathname === "/onboarding";
 
-  // Enforce redirection state visibility (hide layout while redirecting)
-  if (!user && !isPublicRoute) {
-    return null;
-  }
-  if (user && !user.onboarding?.completed && !isOnboardingRoute) {
-    return null;
-  }
-  if (user && user.onboarding?.completed && (isPublicRoute || isOnboardingRoute)) {
+  // If unauthenticated and trying to access a protected route, hold rendering while redirecting
+  if (!user && !isPublic) {
     return null;
   }
 
-  // Full screen layout for public/onboarding pages
-  if (isPublicRoute || isOnboardingRoute) {
-    return <div className="w-full min-h-screen flex items-center justify-center bg-[#0b0f19]">{children}</div>;
+  // If authenticated but not onboarded and trying to access dashboard/protected routes
+  if (user && !user.onboarding?.completed && !isOnboarding && pathname !== "/") {
+    return null;
   }
 
-  // Dashboard layout for authenticated, onboarded users
+  // If on a public route or landing page or onboarding
+  if (isPublic || isOnboarding) {
+    // If on landing page ("/") and authenticated, show standard header/navbar within page itself
+    if (pathname === "/") {
+      return <div className="w-full min-h-screen bg-slate-50 dark:bg-[#0b0f19]">{children}</div>;
+    }
+    return (
+      <div className="w-full min-h-screen flex items-center justify-center bg-slate-50 dark:bg-[#0b0f19]">
+        {children}
+      </div>
+    );
+  }
+
+  // Dashboard authenticated app shell
   return (
-    <div className="flex min-h-screen w-full bg-[#0b0f19]">
+    <div className="flex min-h-screen w-full bg-slate-50 dark:bg-[#0b0f19] text-slate-900 dark:text-gray-100 transition-colors">
       <Sidebar />
       <div className="flex-1 flex flex-col min-w-0">
         <Header />
-        <main className="flex-1 p-8 overflow-y-auto">{children}</main>
+        <main className="flex-1 p-6 md:p-8 overflow-y-auto">{children}</main>
       </div>
       <CommandPalette />
     </div>

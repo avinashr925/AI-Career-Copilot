@@ -1,5 +1,5 @@
 import { Readable } from "stream";
-import { Resume, IResume } from "./models/Resume.model";
+import { Resume, IResume, IResumeSection } from "./models/Resume.model";
 import { User } from "@modules/auth/models/User.model";
 import { storageService } from "@modules/profile/storage/storage.factory";
 import { matchesDeclaredType } from "@modules/profile/upload/fileSignature";
@@ -38,9 +38,18 @@ export const resumeService = {
       ownerId: userId,
     });
 
-    // Parse raw text and extract structured sections
-    const rawText = resumeParserService.extractTextFromBuffer(file.buffer, file.mimetype);
-    const parsedSections = resumeParserService.parseTextToSections(rawText, user.name, user.email);
+    // Parse raw text and extract structured sections using AI service or local parser
+    let rawText = "";
+    let parsedSections: IResumeSection;
+
+    const aiParsed = await resumeParserService.parseWithAIService(file.buffer, file.originalname, file.mimetype);
+    if (aiParsed && aiParsed.rawText) {
+      rawText = aiParsed.rawText;
+      parsedSections = aiParsed.sections;
+    } else {
+      rawText = resumeParserService.extractTextFromBuffer(file.buffer, file.mimetype);
+      parsedSections = resumeParserService.parseTextToSections(rawText, user.name, user.email);
+    }
 
     const resumeDoc = await Resume.create({
       userId,

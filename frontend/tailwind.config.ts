@@ -19,9 +19,9 @@ const config: Config = {
           900: "#312e81",
         },
         surface: {
-          dark: "#0b0f19",
-          card: "#111827",
-          border: "#1f2937",
+          dark: "var(--bg-page)",
+          card: "var(--bg-card)",
+          border: "var(--border-card)",
         },
       },
     },

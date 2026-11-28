@@ -1,0 +1,28 @@
+{
+  "dataset_info": {
+    "num_benchmark_queries": 5,
+    "total_indexed_jobs": 8,
+    "k": 3,
+    "embedding_model": "BAAI/bge-small-en-v1.5"
+  },
+  "models_comparison": {
+    "keyword_lexical_baseline": {
+      "precision_at_3": 0.4667,
+      "recall_at_3": 0.8667,
+      "mrr": 0.9,
+      "ndcg_at_3": 0.8469
+    },
+    "dense_semantic_embedding": {
+      "precision_at_3": 0.6,
+      "recall_at_3": 1.0,
+      "mrr": 1.0,
+      "ndcg_at_3": 1.0
+    },
+    "hybrid_retrieval_production": {
+      "precision_at_3": 0.4667,
+      "recall_at_3": 0.8667,
+      "mrr": 1.0,
+      "ndcg_at_3": 0.8939
+    }
+  }
+}

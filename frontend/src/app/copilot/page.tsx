@@ -1,8 +1,8 @@
 "use client";
 
-import { useState, useEffect } from "react";
-import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { apiFetch } from "@/lib/api";
+import { useState, useEffect, useRef } from "react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { apiFetch, getAccessToken } from "@/lib/api";
 import {
   Bot,
   Send,
@@ -10,171 +10,490 @@ import {
   Sparkles,
   FileText,
   Trash2,
+  Cpu,
+  CheckCircle2,
+  Terminal,
+  Plus,
+  ChevronDown,
+  ChevronRight,
+  Square,
+  ShieldCheck,
 } from "lucide-react";
+
+interface ToolExecution {
+  tool: string;
+  args?: Record<string, any>;
+  preview?: string;
+  latency_ms?: number;
+}
+
+interface ConfirmAction {
+  action: string;
+  job_id: string;
+  title?: string;
+  company?: string;
+  status?: string;
+  message: string;
+  confirmed?: boolean;
+}
 
 interface Message {
   id: string;
   sender: "user" | "copilot";
   text: string;
+  mode?: "rag" | "agent";
   sources?: Array<{
-    sourceName: string;
-    relevanceScore: number;
+    sourceName?: string;
+    source_name?: string;
+    section?: string;
     snippet: string;
   }>;
+  groundedness_score?: number;
+  tools_called?: ToolExecution[];
+  confirm_action?: ConfirmAction;
 }
+
+const API_BASE = process.env.NEXT_PUBLIC_API_URL || "http://localhost:4000/api/v1";
 
 export default function CopilotPage() {
   const queryClient = useQueryClient();
+  const [mode, setMode] = useState<"agent" | "rag">("agent");
   const [input, setInput] = useState("");
+  const [localMessages, setLocalMessages] = useState<Message[]>([]);
+  const [isStreaming, setIsStreaming] = useState(false);
+  const [expandedTools, setExpandedTools] = useState<Record<string, boolean>>({});
+  const abortRef = useRef<AbortController | null>(null);
 
   const { data: historyData } = useQuery({
     queryKey: ["rag-history"],
     queryFn: () => apiFetch<any>("/rag/history"),
   });
 
-  const messages: Message[] = historyData?.data?.messages || [
-    {
-      id: "1",
-      sender: "copilot",
-      text: "Hello Avinash! I am your Production RAG AI Career Copilot. I have indexed your resume and profile documents. Ask me anything about your technical career alignment, resume bullet optimizations, or Big Tech interview strategies!\n\n[Source: Career Copilot Base]",
-    },
-  ];
+  useEffect(() => {
+    const serverMessages = historyData?.data?.messages;
+    if (Array.isArray(serverMessages) && serverMessages.length > 0 && localMessages.length === 0) {
+      setLocalMessages(
+        serverMessages.map((m: any) => ({
+          id: m.id,
+          sender: m.sender,
+          text: m.text,
+          mode: "rag",
+          sources: m.sources || [],
+        }))
+      );
+    }
+  }, [historyData, localMessages.length]);
 
-  const queryMutation = useMutation({
+  const ragMutation = useMutation({
     mutationFn: (question: string) =>
       apiFetch<any>("/rag/query", {
         method: "POST",
         body: JSON.stringify({ question }),
       }),
-    onSuccess: () => {
+    onSuccess: (data) => {
+      const resp = data.data;
+      setLocalMessages((prev) => [
+        ...prev,
+        {
+          id: `rag-${Date.now()}`,
+          sender: "copilot",
+          text: resp.answer,
+          mode: "rag",
+          sources: resp.citations || resp.sources || [],
+          groundedness_score: resp.groundedness_score,
+        },
+      ]);
       queryClient.invalidateQueries({ queryKey: ["rag-history"] });
+    },
+    onError: (err: any) => {
+      setLocalMessages((prev) => [
+        ...prev,
+        {
+          id: `err-${Date.now()}`,
+          sender: "copilot",
+          text: `Error: ${err.message || "Unable to query RAG service."}`,
+          mode: "rag",
+        },
+      ]);
     },
   });
 
   const clearHistoryMutation = useMutation({
-    mutationFn: () => apiFetch("/rag/history", { method: "DELETE" }),
+    mutationFn: () => apiFetch<any>("/rag/history", { method: "DELETE" }),
     onSuccess: () => {
+      setLocalMessages([]);
       queryClient.invalidateQueries({ queryKey: ["rag-history"] });
     },
   });
 
+  const streamAgentMessage = async (userText: string) => {
+    const msgId = `agent-${Date.now()}`;
+    setLocalMessages((prev) => [
+      ...prev,
+      { id: msgId, sender: "copilot", text: "", mode: "agent", tools_called: [] },
+    ]);
+
+    const controller = new AbortController();
+    abortRef.current = controller;
+    setIsStreaming(true);
+
+    try {
+      const token = getAccessToken();
+      const res = await fetch(`${API_BASE}/agent/chat/stream`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
+        credentials: "include",
+        signal: controller.signal,
+        body: JSON.stringify({
+          message: userText,
+          conversation_history: localMessages.map((m) => ({
+            role: m.sender === "user" ? "user" : "assistant",
+            content: m.text,
+          })),
+        }),
+      });
+
+      if (!res.ok || !res.body) {
+        throw new Error(`Agent stream failed (${res.status})`);
+      }
+
+      const reader = res.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = "";
+
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        const frames = buffer.split("\n\n");
+        buffer = frames.pop() || "";
+
+        for (const frame of frames) {
+          const eventMatch = frame.match(/^event: (.+)$/m);
+          const dataMatch = frame.match(/^data: (.+)$/m);
+          if (!eventMatch || !dataMatch) continue;
+          const evType = eventMatch[1].trim();
+          const payload = JSON.parse(dataMatch[1]);
+
+          if (evType === "token") {
+            setLocalMessages((prev) =>
+              prev.map((m) => (m.id === msgId ? { ...m, text: m.text + (payload.text || "") } : m))
+            );
+          } else if (evType === "tool_end") {
+            setLocalMessages((prev) =>
+              prev.map((m) =>
+                m.id === msgId
+                  ? {
+                      ...m,
+                      tools_called: [
+                        ...(m.tools_called || []),
+                        {
+                          tool: payload.name,
+                          args: payload.args,
+                          preview: payload.preview,
+                          latency_ms: payload.latency_ms,
+                        },
+                      ],
+                    }
+                  : m
+              )
+            );
+          } else if (evType === "citation") {
+            setLocalMessages((prev) =>
+              prev.map((m) =>
+                m.id === msgId ? { ...m, sources: [...(m.sources || []), payload] } : m
+              )
+            );
+          } else if (evType === "confirm_required") {
+            setLocalMessages((prev) =>
+              prev.map((m) => (m.id === msgId ? { ...m, confirm_action: payload } : m))
+            );
+          } else if (evType === "error") {
+            setLocalMessages((prev) =>
+              prev.map((m) =>
+                m.id === msgId ? { ...m, text: payload.message || "Agent error." } : m
+              )
+            );
+          }
+        }
+      }
+    } catch (err: any) {
+      if (err.name !== "AbortError") {
+        setLocalMessages((prev) =>
+          prev.map((m) =>
+            m.id === msgId ? { ...m, text: `Error: ${err.message || "Stream interrupted."}` } : m
+          )
+        );
+      }
+    } finally {
+      setIsStreaming(false);
+      abortRef.current = null;
+    }
+  };
+
+  const handleConfirmAction = async (msgId: string, action: ConfirmAction) => {
+    setLocalMessages((prev) =>
+      prev.map((m) =>
+        m.id === msgId && m.confirm_action
+          ? { ...m, confirm_action: { ...m.confirm_action, confirmed: true } }
+          : m
+      )
+    );
+    await streamAgentMessage(
+      `Confirmed: execute ${action.action} for job_id=${action.job_id}${action.status ? ` with status=${action.status}` : ""} (confirmed=true).`
+    );
+  };
+
+  const isPending = isStreaming || ragMutation.isPending;
+
   const handleSend = () => {
-    if (!input.trim()) return;
-    const userMsg = input.trim();
+    if (!input.trim() || isPending) return;
+    const userText = input.trim();
     setInput("");
-    queryMutation.mutate(userMsg);
+
+    setLocalMessages((prev) => [
+      ...prev,
+      { id: `user-${Date.now()}`, sender: "user", text: userText, mode },
+    ]);
+
+    if (mode === "agent") {
+      streamAgentMessage(userText);
+    } else {
+      ragMutation.mutate(userText);
+    }
   };
 
   return (
-    <div className="h-[calc(100vh-7rem)] flex flex-col space-y-4 animate-in fade-in duration-300">
-      {/* Header */}
-      <div className="flex items-center justify-between border-b border-surface-border pb-4">
-        <div>
-          <h1 className="text-2xl font-bold text-white flex items-center gap-2">
-            Production RAG AI Copilot
-            <Bot className="w-6 h-6 text-indigo-400" />
-          </h1>
-          <p className="text-sm text-gray-400">Contextual vector search & LangChain RAG pipeline with persistent memory & inline source attribution</p>
+    <div className="h-[calc(100vh-7.5rem)] flex flex-col md:flex-row gap-5 animate-in fade-in duration-300 max-w-7xl mx-auto">
+      {/* Left Sidebar */}
+      <div className="hidden md:flex flex-col w-64 rounded-2xl glass-card border border-slate-200 dark:border-surface-border p-3.5 space-y-3 shrink-0">
+        <button
+          onClick={() => setLocalMessages([])}
+          className="w-full py-2 px-3 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-semibold text-xs shadow-sm flex items-center justify-center gap-1.5 transition-all"
+        >
+          <Plus className="w-3.5 h-3.5" /> New Conversation
+        </button>
+
+        <div className="text-[11px] font-semibold text-slate-400 dark:text-gray-500 uppercase tracking-wider px-2 pt-2">
+          Session
         </div>
-        <div className="flex items-center gap-3">
-          <button
-            onClick={() => clearHistoryMutation.mutate()}
-            className="px-3 py-1.5 rounded-xl bg-gray-900 hover:bg-gray-800 border border-gray-800 text-xs text-gray-400 hover:text-red-400 transition-colors flex items-center gap-1.5"
-            title="Clear Chat Memory"
-          >
-            <Trash2 className="w-3.5 h-3.5" /> Clear Memory
-          </button>
-          <div className="flex items-center gap-2 text-xs text-indigo-300 bg-indigo-500/10 px-3 py-1.5 rounded-xl border border-indigo-500/20">
-            <Sparkles className="w-3.5 h-3.5 text-indigo-400" /> Vector Index Active (400-char chunks)
-          </div>
+
+        <div className="flex-1 overflow-y-auto px-2 text-xs text-slate-500 dark:text-gray-400">
+          {localMessages.length === 0 ? (
+            <p className="py-4">No messages in this session yet.</p>
+          ) : (
+            <p className="py-2">{localMessages.length} message(s) in current session.</p>
+          )}
+        </div>
+
+        <div className="pt-2 border-t border-slate-200 dark:border-gray-800 text-[11px] text-slate-400 flex items-center justify-between px-1">
+          <span>SSE Streaming</span>
+          <span className="text-emerald-500">12 Tools</span>
         </div>
       </div>
 
-      {/* Chat Messages Window */}
-      <div className="flex-1 overflow-y-auto space-y-4 pr-2">
-        {messages.map((msg) => (
-          <div
-            key={msg.id}
-            className={`flex gap-4 ${msg.sender === "user" ? "justify-end" : "justify-start"}`}
-          >
-            {msg.sender === "copilot" && (
-              <div className="w-9 h-9 rounded-xl bg-indigo-600 flex items-center justify-center text-white shrink-0 shadow-lg shadow-indigo-600/30">
-                <Bot className="w-5 h-5" />
-              </div>
-            )}
-            <div className={`max-w-2xl space-y-2 ${msg.sender === "user" ? "items-end" : "items-start"}`}>
-              <div
-                className={`p-4 rounded-2xl text-sm leading-relaxed whitespace-pre-line ${
-                  msg.sender === "user"
-                    ? "bg-indigo-600 text-white rounded-br-none"
-                    : "glass-card text-gray-200 rounded-bl-none border border-gray-800"
+      {/* Main Chat Workspace */}
+      <div className="flex-1 flex flex-col rounded-2xl glass-card border border-slate-200 dark:border-surface-border p-4 md:p-6 space-y-4 min-w-0">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-200 dark:border-surface-border pb-3">
+          <div>
+            <h2 className="text-lg font-bold text-slate-900 dark:text-white flex items-center gap-2">
+              AI Career Copilot
+              <Sparkles className="w-4 h-4 text-indigo-500" />
+            </h2>
+            <p className="text-xs text-slate-500 dark:text-gray-400">
+              Streaming LLM agent with tool-call timeline, citations &amp; memory
+            </p>
+          </div>
+
+          <div className="flex items-center gap-2.5">
+            <div className="flex rounded-xl bg-slate-100 dark:bg-gray-900 border border-slate-200 dark:border-gray-800 p-1">
+              <button
+                onClick={() => setMode("agent")}
+                className={`px-3 py-1 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition-all ${
+                  mode === "agent"
+                    ? "bg-indigo-600 text-white shadow-sm"
+                    : "text-slate-600 dark:text-gray-400 hover:text-slate-900 dark:hover:text-gray-200"
                 }`}
               >
-                {msg.text}
-              </div>
-
-              {/* Source Attribution Chips */}
-              {msg.sources && msg.sources.length > 0 && (
-                <div className="flex flex-wrap gap-2 pt-1">
-                  {msg.sources.map((src, i) => (
-                    <div
-                      key={i}
-                      className="px-2.5 py-1 rounded-lg bg-gray-900 border border-gray-800 text-[11px] text-indigo-300 flex items-center gap-1.5"
-                    >
-                      <FileText className="w-3 h-3 text-indigo-400" />
-                      <span>{src.sourceName}</span>
-                      <span className="text-emerald-400 font-semibold">{src.relevanceScore}% match</span>
-                    </div>
-                  ))}
-                </div>
-              )}
+                <Cpu className="w-3.5 h-3.5" /> Agent
+              </button>
+              <button
+                onClick={() => setMode("rag")}
+                className={`px-3 py-1 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition-all ${
+                  mode === "rag"
+                    ? "bg-indigo-600 text-white shadow-sm"
+                    : "text-slate-600 dark:text-gray-400 hover:text-slate-900 dark:hover:text-gray-200"
+                }`}
+              >
+                <FileText className="w-3.5 h-3.5" /> Resume RAG
+              </button>
             </div>
 
-            {msg.sender === "user" && (
-              <div className="w-9 h-9 rounded-xl bg-gray-800 border border-gray-700 flex items-center justify-center text-gray-300 shrink-0">
-                <User className="w-4 h-4" />
-              </div>
-            )}
-          </div>
-        ))}
-      </div>
-
-      {/* Quick Suggestions & Input Bar */}
-      <div className="space-y-3 pt-2">
-        <div className="flex gap-2 overflow-x-auto pb-1 text-xs">
-          {[
-            "How does my resume match Google Staff SDE roles?",
-            "What technical skills am I missing for OpenAI?",
-            "Give me 3 STAR behavioral interview tips.",
-          ].map((prompt) => (
             <button
-              key={prompt}
-              onClick={() => {
-                setInput(prompt);
-              }}
-              className="px-3 py-1.5 rounded-xl bg-gray-900 hover:bg-gray-800 border border-gray-800 text-gray-400 hover:text-gray-200 transition-colors whitespace-nowrap"
+              onClick={() => clearHistoryMutation.mutate()}
+              disabled={clearHistoryMutation.isPending}
+              className="px-2.5 py-1.5 rounded-xl bg-slate-100 dark:bg-gray-900 hover:bg-slate-200 dark:hover:bg-gray-800 border border-slate-200 dark:border-gray-800 text-xs text-slate-600 dark:text-gray-400 hover:text-rose-500 transition-colors flex items-center gap-1"
             >
-              {prompt}
+              <Trash2 className="w-3.5 h-3.5" /> Clear
             </button>
-          ))}
+          </div>
         </div>
 
-        <div className="flex items-center gap-3 bg-gray-900/90 border border-surface-border p-2 rounded-2xl focus-within:border-indigo-500 transition-colors">
-          <input
-            type="text"
-            placeholder="Ask AI Copilot about your resume, career roadmap, or system design prep..."
-            value={input}
-            onChange={(e) => setInput(e.target.value)}
-            onKeyDown={(e) => e.key === "Enter" && handleSend()}
-            className="flex-1 bg-transparent border-none text-white px-3 focus:outline-none text-sm placeholder-gray-500"
-          />
-          <button
-            onClick={handleSend}
-            disabled={!input.trim() || queryMutation.isPending}
-            className="p-3 rounded-xl bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white shadow-lg shadow-indigo-600/30 transition-all"
-          >
-            <Send className="w-4 h-4" />
-          </button>
+        {/* Messages Stream */}
+        <div className="flex-1 overflow-y-auto space-y-4 pr-1">
+          {localMessages.length === 0 ? (
+            <div className="h-full flex flex-col items-center justify-center text-center p-8 space-y-2">
+              <Bot className="w-10 h-10 text-indigo-500/70" />
+              <h3 className="text-sm font-bold text-slate-900 dark:text-white">Start a conversation</h3>
+              <p className="text-xs text-slate-500 dark:text-gray-400 max-w-md">
+                Ask about matching jobs, skill gaps, cover notes, or query your uploaded resume.
+              </p>
+            </div>
+          ) : (
+            localMessages.map((msg) => {
+              const isExpanded = !!expandedTools[msg.id];
+              return (
+                <div
+                  key={msg.id}
+                  className={`flex gap-3 ${msg.sender === "user" ? "justify-end" : "justify-start"}`}
+                >
+                  {msg.sender === "copilot" && (
+                    <div className="w-8 h-8 rounded-xl bg-indigo-600 flex items-center justify-center text-white shrink-0 shadow-md shadow-indigo-600/30">
+                      <Bot className="w-4 h-4" />
+                    </div>
+                  )}
+
+                  <div className={`max-w-2xl space-y-2 ${msg.sender === "user" ? "items-end" : "items-start"}`}>
+                    {/* Collapsible Tool-Call Timeline */}
+                    {msg.tools_called && msg.tools_called.length > 0 && (
+                      <div className="rounded-xl border border-indigo-200 dark:border-indigo-900/60 bg-indigo-50/50 dark:bg-indigo-950/30 p-2.5 space-y-1.5">
+                        <button
+                          onClick={() => setExpandedTools((p) => ({ ...p, [msg.id]: !p[msg.id] }))}
+                          className="flex items-center gap-1.5 text-[11px] font-semibold text-indigo-700 dark:text-indigo-300"
+                        >
+                          {isExpanded ? <ChevronDown className="w-3.5 h-3.5" /> : <ChevronRight className="w-3.5 h-3.5" />}
+                          <Terminal className="w-3 h-3" />
+                          <span>{msg.tools_called.length} tool call(s)</span>
+                        </button>
+                        {isExpanded && (
+                          <div className="space-y-1 pt-1 border-t border-indigo-200/60 dark:border-indigo-800/40">
+                            {msg.tools_called.map((tool, idx) => (
+                              <div key={idx} className="text-[10px] font-mono text-slate-700 dark:text-gray-300 space-y-0.5">
+                                <div className="flex items-center justify-between">
+                                  <span className="font-bold text-indigo-600 dark:text-indigo-400">{tool.tool}</span>
+                                  {tool.latency_ms !== undefined && <span className="text-slate-400">{tool.latency_ms}ms</span>}
+                                </div>
+                                {tool.preview && <p className="text-slate-500 dark:text-gray-400 truncate">{tool.preview}</p>}
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    )}
+
+                    {/* Message Bubble */}
+                    <div
+                      className={`p-4 rounded-2xl text-xs sm:text-sm leading-relaxed whitespace-pre-line ${
+                        msg.sender === "user"
+                          ? "bg-indigo-600 text-white rounded-br-none"
+                          : "bg-white dark:bg-gray-900 border border-slate-200 dark:border-gray-800 text-slate-800 dark:text-gray-200 rounded-bl-none shadow-sm"
+                      }`}
+                    >
+                      {msg.text || (isStreaming ? "Thinking..." : "")}
+                    </div>
+
+                    {/* Confirm Card for Mutating Actions */}
+                    {msg.confirm_action && !msg.confirm_action.confirmed && (
+                      <div className="p-3.5 rounded-xl border border-amber-300 dark:border-amber-700 bg-amber-50 dark:bg-amber-950/30 flex items-center justify-between gap-3">
+                        <div className="text-xs text-amber-900 dark:text-amber-200 flex items-center gap-2">
+                          <ShieldCheck className="w-4 h-4 shrink-0" />
+                          <span>{msg.confirm_action.message}</span>
+                        </div>
+                        <button
+                          onClick={() => handleConfirmAction(msg.id, msg.confirm_action!)}
+                          className="px-3 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-500 text-white text-xs font-semibold shrink-0"
+                        >
+                          Confirm
+                        </button>
+                      </div>
+                    )}
+
+                    {msg.groundedness_score !== undefined && msg.groundedness_score > 0 && (
+                      <div className="flex items-center gap-2 pt-0.5 text-[11px]">
+                        <span className="px-2 py-0.5 rounded-full flex items-center gap-1 font-semibold bg-emerald-50 dark:bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 border border-emerald-200 dark:border-emerald-500/20">
+                          <CheckCircle2 className="w-3 h-3" />
+                          Grounded: {Math.round(msg.groundedness_score * 100)}%
+                        </span>
+                      </div>
+                    )}
+
+                    {msg.sources && msg.sources.length > 0 && (
+                      <div className="flex flex-wrap gap-1.5 pt-1">
+                        {msg.sources.map((src, i) => {
+                          const name = src.sourceName || src.source_name || src.section || "Resume Chunk";
+                          return (
+                            <div
+                              key={i}
+                              className="px-2.5 py-1 rounded-lg bg-slate-50 dark:bg-gray-900 border border-slate-200 dark:border-gray-800 text-[11px] text-indigo-700 dark:text-indigo-300 flex items-center gap-1.5"
+                              title={src.snippet}
+                            >
+                              <FileText className="w-3 h-3 text-indigo-500" />
+                              <span className="truncate max-w-[180px]">{name}</span>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+
+                  {msg.sender === "user" && (
+                    <div className="w-8 h-8 rounded-xl bg-slate-200 dark:bg-gray-800 flex items-center justify-center text-slate-700 dark:text-gray-300 shrink-0">
+                      <User className="w-4 h-4" />
+                    </div>
+                  )}
+                </div>
+              );
+            })
+          )}
+        </div>
+
+        {/* Input Bar */}
+        <div className="pt-2 border-t border-slate-100 dark:border-gray-800/80">
+          <div className="flex items-center gap-2 bg-slate-50 dark:bg-gray-900 border border-slate-200 dark:border-gray-800 p-2 rounded-2xl focus-within:border-indigo-500 transition-colors">
+            <input
+              type="text"
+              placeholder={
+                mode === "agent"
+                  ? "Ask the agent to search, rank, compare, or draft cover notes..."
+                  : "Ask questions about your indexed resume..."
+              }
+              value={input}
+              onChange={(e) => setInput(e.target.value)}
+              onKeyDown={(e) => e.key === "Enter" && handleSend()}
+              disabled={isPending}
+              className="flex-1 bg-transparent border-none text-slate-900 dark:text-white px-3 focus:outline-none text-xs sm:text-sm placeholder-slate-400 dark:placeholder-gray-500"
+            />
+            {isStreaming ? (
+              <button
+                onClick={() => abortRef.current?.abort()}
+                className="p-2.5 rounded-xl bg-rose-600 hover:bg-rose-500 text-white shadow-md transition-all shrink-0"
+                title="Stop streaming"
+              >
+                <Square className="w-4 h-4" />
+              </button>
+            ) : (
+              <button
+                onClick={handleSend}
+                disabled={!input.trim() || isPending}
+                className="p-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white shadow-md transition-all shrink-0"
+              >
+                <Send className="w-4 h-4" />
+              </button>
+            )}
+          </div>
         </div>
       </div>
     </div>

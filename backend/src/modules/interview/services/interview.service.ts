@@ -1,5 +1,7 @@
 import { InterviewSession, IInterviewSession, InterviewCategory } from "../models/InterviewSession.model";
 import { NotFoundError } from "@utils/AppError";
+import { aiClientService } from "@modules/ai/aiClient.service";
+import { logger } from "@utils/logger";
 
 const QUESTION_BANKS: Record<InterviewCategory, string[]> = {
   dsa: [
@@ -80,63 +82,55 @@ export const interviewService = {
 
     qItem.userAnswer = answerText;
 
-    const textLower = answerText.toLowerCase();
-    const wordCount = answerText.trim().split(/\s+/).length;
-    const hasCode = /```|function|const|class|import|return|select|from/i.test(answerText);
-    const hasMetrics = /\d+%|\$\d+|\bms\b|seconds|latency|throughput/i.test(answerText);
+    let itemScore = 75;
+    let feedback = {
+      technicalAccuracy: 75,
+      communicationClarity: 80,
+      solutionEfficiency: 75,
+      starFrameworkScore: 75,
+      strengths: ["Clear technical reasoning provided."],
+      improvements: ["Elaborate on edge cases and complexity trade-offs."],
+    };
 
-    // Evaluate domain keyword match
-    const keywords = CATEGORY_KEYWORDS[session.category] || CATEGORY_KEYWORDS.backend;
-    const matchedKeywords = keywords.filter(kw => textLower.includes(kw));
+    try {
+      const aiEval = await aiClientService.evaluateInterviewAnswer(
+        questionId,
+        session.category,
+        qItem.questionText,
+        answerText
+      );
+      if (aiEval) {
+        itemScore = aiEval.overall_score;
+        feedback = {
+          technicalAccuracy: aiEval.technical_correctness,
+          communicationClarity: aiEval.communication_clarity,
+          solutionEfficiency: aiEval.complexity_and_efficiency,
+          starFrameworkScore: aiEval.tradeoff_analysis,
+          strengths: aiEval.correct_concepts.length > 0 ? aiEval.correct_concepts : ["Addressed prompt requirements."],
+          improvements: aiEval.actionable_improvements.length > 0 ? aiEval.actionable_improvements : ["Consider further runtime optimizations."],
+        };
+      }
+    } catch (err) {
+      logger.warn({ msg: "AI interview evaluation service call failed, using deterministic evaluation", err });
+      const textLower = answerText.toLowerCase();
+      const wordCount = answerText.trim().split(/\s+/).length;
+      const keywords = CATEGORY_KEYWORDS[session.category] || CATEGORY_KEYWORDS.backend;
+      const matched = keywords.filter(kw => textLower.includes(kw));
+      const hasComplexity = /\bo\([1nlogk\^]+\)|\btime complexity/i.test(answerText);
 
-    let technicalAccuracy = 70 + Math.min(25, matchedKeywords.length * 6);
-    let communicationClarity = wordCount >= 30 && wordCount <= 200 ? 92 : wordCount < 20 ? 60 : 78;
-    let solutionEfficiency = 75 + (hasCode ? 15 : 0) + (hasMetrics ? 10 : 0);
-    let starFrameworkScore = 75;
-
-    if (session.category === "behavioral") {
-      const starComponents = ["situation", "task", "action", "result"].filter(c => textLower.includes(c));
-      starFrameworkScore = 60 + starComponents.length * 10;
-    }
-
-    // Clamp scores
-    technicalAccuracy = Math.min(98, Math.max(50, technicalAccuracy));
-    communicationClarity = Math.min(98, Math.max(50, communicationClarity));
-    solutionEfficiency = Math.min(98, Math.max(50, solutionEfficiency));
-    starFrameworkScore = Math.min(98, Math.max(50, starFrameworkScore));
-
-    const itemScore = Math.round((technicalAccuracy + communicationClarity + solutionEfficiency) / 3);
-
-    const strengths: string[] = [];
-    const improvements: string[] = [];
-
-    if (matchedKeywords.length > 0) {
-      strengths.push(`Strong domain technical vocabulary (${matchedKeywords.join(", ")}).`);
-    } else {
-      improvements.push(`Incorporate key industry terms related to ${session.category.toUpperCase()}.`);
-    }
-
-    if (hasCode || hasMetrics) {
-      strengths.push("Provided concrete metrics or code implementation snippets.");
-    } else {
-      improvements.push("Quantify results with metrics (e.g. latency in ms, throughput, or percentage improvement).");
-    }
-
-    if (wordCount < 25) {
-      improvements.push("Expand response detail to thoroughly explain architectural trade-offs.");
-    } else {
-      strengths.push("Clear structured elaboration and logical flow.");
+      itemScore = Math.min(95, Math.max(45, Math.round((matched.length / Math.max(1, keywords.length)) * 50 + (hasComplexity ? 30 : 15) + (wordCount > 30 ? 15 : 5))));
+      feedback = {
+        technicalAccuracy: Math.min(95, Math.round((matched.length / Math.max(1, keywords.length)) * 60 + 35)),
+        communicationClarity: wordCount >= 30 ? 88 : 65,
+        solutionEfficiency: hasComplexity ? 85 : 60,
+        starFrameworkScore: session.category === "behavioral" ? 80 : 70,
+        strengths: matched.length > 0 ? [`Addressed domain technical concepts: ${matched.slice(0, 3).join(", ")}`] : ["Response submitted."],
+        improvements: !hasComplexity ? ["State Big-O Time & Space complexity."] : ["Elaborate on failure modes."],
+      };
     }
 
     qItem.score = itemScore;
-    qItem.feedback = {
-      technicalAccuracy,
-      communicationClarity,
-      solutionEfficiency,
-      starFrameworkScore,
-      strengths,
-      improvements,
-    };
+    qItem.feedback = feedback;
 
     // Calculate overall session score when all questions answered
     const answeredCount = session.questions.filter(q => q.score !== undefined).length;

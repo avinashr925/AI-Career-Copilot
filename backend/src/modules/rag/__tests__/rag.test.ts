@@ -1,6 +1,6 @@
 import request from "supertest";
 import { createApp } from "../../../app";
-import { chunkerService } from "../services/chunker.service";
+import { aiClientService } from "@modules/ai/aiClient.service";
 
 const app = createApp();
 
@@ -27,15 +27,25 @@ async function getAccessTokenAndUploadResume(): Promise<string> {
   return token;
 }
 
-describe("Production RAG Platform Module", () => {
-  it("chunks text recursively into fixed-sized overlapping pieces", () => {
-    const text = "A ".repeat(500);
-    const chunks = chunkerService.splitText(text, 200, 30, "TestDocument");
-    expect(chunks.length).toBeGreaterThan(1);
-    expect(chunks[0].metadata.source).toBe("TestDocument");
-  });
+describe("RAG Gateway Proxy Module", () => {
+  it("delegates RAG queries to Python AI service and persists chat history", async () => {
+    const spy = jest.spyOn(aiClientService, "queryRag").mockResolvedValueOnce({
+      question: "What are my main technical skills?",
+      answer: "Retrieved relevant resume excerpts:\n\n[1] (rag_resume.pdf — Skills):\nTypeScript, Python",
+      citations: [
+        {
+          source_name: "rag_resume.pdf",
+          section: "Skills",
+          chunk_index: 0,
+          snippet: "TypeScript, Python",
+          similarity_score: 0.91,
+        },
+      ],
+      groundedness_score: 0.0,
+      retrieval_confidence: 0.91,
+      indexed_chunk_count: 1,
+    });
 
-  it("processes RAG queries with inline citations and persists chat history", async () => {
     const token = await getAccessTokenAndUploadResume();
     const authHeader = `Bearer ${token}`;
 
@@ -45,11 +55,14 @@ describe("Production RAG Platform Module", () => {
       .send({ question: "What are my main technical skills?" });
 
     expect(queryRes.status).toBe(200);
-    expect(queryRes.body.data.answer).toContain("[Source:");
-    expect(queryRes.body.data.sources.length).toBeGreaterThanOrEqual(0);
+    expect(spy).toHaveBeenCalledTimes(1);
+    expect(queryRes.body.data.sources).toHaveLength(1);
+    expect(queryRes.body.data.sources[0].sourceName).toBe("rag_resume.pdf");
 
     const historyRes = await request(app).get("/api/v1/rag/history").set("Authorization", authHeader);
     expect(historyRes.status).toBe(200);
-    expect(historyRes.body.data.messages.length).toBeGreaterThanOrEqual(2);
+    expect(historyRes.body.data.messages.length).toBe(2);
+
+    spy.mockRestore();
   });
 });

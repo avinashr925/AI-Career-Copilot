@@ -50,7 +50,7 @@ export const analyticsService = {
         peerAverage: 72,
         topPercentile: careerData.percentileVsPeers,
       },
-      topMatchedRole: mlData.candidateProfile.topMatchedRole,
+      topMatchedRole: mlData.candidateProfile?.topMatchedRole ?? null,
     };
   },
 };

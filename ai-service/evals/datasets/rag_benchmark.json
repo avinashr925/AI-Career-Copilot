@@ -1,0 +1,833 @@
+{
+  "version": "1.0",
+  "resumes": [
+    {
+      "candidate_id": "rag_eval_cand_1",
+      "source_name": "Backend_Resume.pdf",
+      "text": "Professional Summary\nSenior Backend Engineer with 6 years building distributed payment APIs in Go and PostgreSQL.\n\nTechnical Skills\nGo, Python, FastAPI, PostgreSQL, Redis, Kafka, Docker, Kubernetes.\n\nWork Experience\nStaff Engineer at PayScale (2021 - Present)\nReduced p99 checkout latency from 240ms to 38ms across 12,000 QPS using Redis pipelining.\n\nEducation\nB.Tech in Computer Science, IIIT Hyderabad (2018)."
+    },
+    {
+      "candidate_id": "rag_eval_cand_2",
+      "source_name": "ML_Resume.pdf",
+      "text": "Professional Summary\nML Platform Engineer focused on LLM inference, RAG pipelines, and pgvector retrieval.\n\nTechnical Skills\nPython, PyTorch, FastEmbed, PostgreSQL, pgvector, Docker, AWS.\n\nWork Experience\nML Engineer at VectorLabs (2022 - Present)\nBuilt a hybrid RRF search engine indexing 500,000 technical documents with 94% recall@10.\n\nEducation\nM.S. in Machine Learning, Georgia Tech (2022)."
+    }
+  ],
+  "cases": [
+    {
+      "case_id": "rag_c_001",
+      "candidate_id": "rag_eval_cand_1",
+      "question": "What programming languages and databases are listed in my skills?",
+      "gold_evidence_span": "Go, Python, PostgreSQL, Redis",
+      "gold_section": "Technical Skills",
+      "should_abstain": false
+    },
+    {
+      "case_id": "rag_c_002",
+      "candidate_id": "rag_eval_cand_1",
+      "question": "What latency improvement did I achieve at PayScale?",
+      "gold_evidence_span": "240ms to 38ms",
+      "gold_section": "Work Experience",
+      "should_abstain": false
+    },
+    {
+      "case_id": "rag_c_003",
+      "candidate_id": "rag_eval_cand_1",
+      "question": "Where did I complete my B.Tech degree?",
+      "gold_evidence_span": "IIIT Hyderabad",
+      "gold_section": "Education",
+      "should_abstain": false
+    },
+    {
+      "case_id": "rag_c_004",
+      "candidate_id": "rag_eval_cand_1",
+      "question": "What throughput did my checkout system handle?",
+      "gold_evidence_span": "12,000 QPS",
+      "gold_section": "Work Experience",
+      "should_abstain": false
+    },
+    {
+      "case_id": "rag_c_005",
+      "candidate_id": "rag_eval_cand_2",
+      "question": "Which vector retrieval technologies have I used?",
+      "gold_evidence_span": "pgvector",
+      "gold_section": "Technical Skills",
+      "should_abstain": false
+    },
+    {
+      "case_id": "rag_c_006",
+      "candidate_id": "rag_eval_cand_2",
+      "question": "What recall did my hybrid RRF search engine achieve?",
+      "gold_evidence_span": "94% recall@10",
+      "gold_section": "Work Experience",
+      "should_abstain": false
+    },
+    {
+      "case_id": "rag_c_007",
+      "candidate_id": "rag_eval_cand_2",
+      "question": "Where did I earn my Master's degree?",
+      "gold_evidence_span": "Georgia Tech",
+      "gold_section": "Education",
+      "should_abstain": false
+    },
+    {
+      "case_id": "rag_c_008",
+      "candidate_id": "rag_eval_cand_1",
+      "question": "What programming languages and databases are listed in my skills?",
+      "gold_evidence_span": "Go, Python, PostgreSQL, Redis",
+      "gold_section": "Technical Skills",
+      "should_abstain": false
+    },
+    {
+      "case_id": "rag_c_009",
+      "candidate_id": "rag_eval_cand_1",
+      "question": "What latency improvement did I achieve at PayScale?",
+      "gold_evidence_span": "240ms to 38ms",
+      "gold_section": "Work Experience",
+      "should_abstain": false
+    },
+    {
+      "case_id": "rag_c_010",
+      "candidate_id": "rag_eval_cand_1",
+      "question": "Where did I complete my B.Tech degree?",
+      "gold_evidence_span": "IIIT Hyderabad",
+      "gold_section": "Education",
+      "should_abstain": false
+    },
+    {
+      "case_id": "rag_c_011",
+      "candidate_id": "rag_eval_cand_1",
+      "question": "What throughput did my checkout system handle?",
+      "gold_evidence_span": "12,000 QPS",
+      "gold_section": "Work Experience",
+      "should_abstain": false
+    },
+    {
+      "case_id": "rag_c_012",
+      "candidate_id": "rag_eval_cand_2",
+      "question": "Which vector retrieval technologies have I used?",
+      "gold_evidence_span": "pgvector",
+      "gold_section": "Technical Skills",
+      "should_abstain": false
+    },
+    {
+      "case_id": "rag_c_013",
+      "candidate_id": "rag_eval_cand_2",
+      "question": "What recall did my hybrid RRF search engine achieve?",
+      "gold_evidence_span": "94% recall@10",
+      "gold_section": "Work Experience",
+      "should_abstain": false
+    },
+    {
+      "case_id": "rag_c_014",
+      "candidate_id": "rag_eval_cand_2",
+      "question": "Where did I earn my Master's degree?",
+      "gold_evidence_span": "Georgia Tech",
+      "gold_section": "Education",
+      "should_abstain": false
+    },
+    {
+      "case_id": "rag_c_015",
+      "candidate_id": "rag_eval_cand_1",
+      "question": "What programming languages and databases are listed in my skills?",
+      "gold_evidence_span": "Go, Python, PostgreSQL, Redis",
+      "gold_section": "Technical Skills",
+      "should_abstain": false
+    },
+    {
+      "case_id": "rag_c_016",
+      "candidate_id": "rag_eval_cand_1",
+      "question": "What latency improvement did I achieve at PayScale?",
+      "gold_evidence_span": "240ms to 38ms",
+      "gold_section": "Work Experience",
+      "should_abstain": false
+    },
+    {
+      "case_id": "rag_c_017",
+      "candidate_id": "rag_eval_cand_1",
+      "question": "Where did I complete my B.Tech degree?",
+      "gold_evidence_span": "IIIT Hyderabad",
+      "gold_section": "Education",
+      "should_abstain": false
+    },
+    {
+      "case_id": "rag_c_018",
+      "candidate_id": "rag_eval_cand_1",
+      "question": "What throughput did my checkout system handle?",
+      "gold_evidence_span": "12,000 QPS",
+      "gold_section": "Work Experience",
+      "should_abstain": false
+    },
+    {
+      "case_id": "rag_c_019",
+      "candidate_id": "rag_eval_cand_2",
+      "question": "Which vector retrieval technologies have I used?",
+      "gold_evidence_span": "pgvector",
+      "gold_section": "Technical Skills",
+      "should_abstain": false
+    },
+    {
+      "case_id": "rag_c_020",
+      "candidate_id": "rag_eval_cand_2",
+      "question": "What recall did my hybrid RRF search engine achieve?",
+      "gold_evidence_span": "94% recall@10",
+      "gold_section": "Work Experience",
+      "should_abstain": false
+    },
+    {
+      "case_id": "rag_c_021",
+      "candidate_id": "rag_eval_cand_2",
+      "question": "Where did I earn my Master's degree?",
+      "gold_evidence_span": "Georgia Tech",
+      "gold_section": "Education",
+      "should_abstain": false
+    },
+    {
+      "case_id": "rag_c_022",
+      "candidate_id": "rag_eval_cand_1",
+      "question": "What programming languages and databases are listed in my skills?",
+      "gold_evidence_span": "Go, Python, PostgreSQL, Redis",
+      "gold_section": "Technical Skills",
+      "should_abstain": false
+    },
+    {
+      "case_id": "rag_c_023",
+      "candidate_id": "rag_eval_cand_1",
+      "question": "What latency improvement did I achieve at PayScale?",
+      "gold_evidence_span": "240ms to 38ms",
+      "gold_section": "Work Experience",
+      "should_abstain": false
+    },
+    {
+      "case_id": "rag_c_024",
+      "candidate_id": "rag_eval_cand_1",
+      "question": "Where did I complete my B.Tech degree?",
+      "gold_evidence_span": "IIIT Hyderabad",
+      "gold_section": "Education",
+      "should_abstain": false
+    },
+    {
+      "case_id": "rag_c_025",
+      "candidate_id": "rag_eval_cand_1",
+      "question": "What throughput did my checkout system handle?",
+      "gold_evidence_span": "12,000 QPS",
+      "gold_section": "Work Experience",
+      "should_abstain": false
+    },
+    {
+      "case_id": "rag_c_026",
+      "candidate_id": "rag_eval_cand_2",
+      "question": "Which vector retrieval technologies have I used?",
+      "gold_evidence_span": "pgvector",
+      "gold_section": "Technical Skills",
+      "should_abstain": false
+    },
+    {
+      "case_id": "rag_c_027",
+      "candidate_id": "rag_eval_cand_2",
+      "question": "What recall did my hybrid RRF search engine achieve?",
+      "gold_evidence_span": "94% recall@10",
+      "gold_section": "Work Experience",
+      "should_abstain": false
+    },
+    {
+      "case_id": "rag_c_028",
+      "candidate_id": "rag_eval_cand_2",
+      "question": "Where did I earn my Master's degree?",
+      "gold_evidence_span": "Georgia Tech",
+      "gold_section": "Education",
+      "should_abstain": false
+    },
+    {
+      "case_id": "rag_c_029",
+      "candidate_id": "rag_eval_cand_1",
+      "question": "What programming languages and databases are listed in my skills?",
+      "gold_evidence_span": "Go, Python, PostgreSQL, Redis",
+      "gold_section": "Technical Skills",
+      "should_abstain": false
+    },
+    {
+      "case_id": "rag_c_030",
+      "candidate_id": "rag_eval_cand_1",
+      "question": "What latency improvement did I achieve at PayScale?",
+      "gold_evidence_span": "240ms to 38ms",
+      "gold_section": "Work Experience",
+      "should_abstain": false
+    },
+    {
+      "case_id": "rag_c_031",
+      "candidate_id": "rag_eval_cand_1",
+      "question": "Where did I complete my B.Tech degree?",
+      "gold_evidence_span": "IIIT Hyderabad",
+      "gold_section": "Education",
+      "should_abstain": false
+    },
+    {
+      "case_id": "rag_c_032",
+      "candidate_id": "rag_eval_cand_1",
+      "question": "What throughput did my checkout system handle?",
+      "gold_evidence_span": "12,000 QPS",
+      "gold_section": "Work Experience",
+      "should_abstain": false
+    },
+    {
+      "case_id": "rag_c_033",
+      "candidate_id": "rag_eval_cand_2",
+      "question": "Which vector retrieval technologies have I used?",
+      "gold_evidence_span": "pgvector",
+      "gold_section": "Technical Skills",
+      "should_abstain": false
+    },
+    {
+      "case_id": "rag_c_034",
+      "candidate_id": "rag_eval_cand_2",
+      "question": "What recall did my hybrid RRF search engine achieve?",
+      "gold_evidence_span": "94% recall@10",
+      "gold_section": "Work Experience",
+      "should_abstain": false
+    },
+    {
+      "case_id": "rag_c_035",
+      "candidate_id": "rag_eval_cand_2",
+      "question": "Where did I earn my Master's degree?",
+      "gold_evidence_span": "Georgia Tech",
+      "gold_section": "Education",
+      "should_abstain": false
+    },
+    {
+      "case_id": "rag_c_036",
+      "candidate_id": "rag_eval_cand_1",
+      "question": "What programming languages and databases are listed in my skills?",
+      "gold_evidence_span": "Go, Python, PostgreSQL, Redis",
+      "gold_section": "Technical Skills",
+      "should_abstain": false
+    },
+    {
+      "case_id": "rag_c_037",
+      "candidate_id": "rag_eval_cand_1",
+      "question": "What latency improvement did I achieve at PayScale?",
+      "gold_evidence_span": "240ms to 38ms",
+      "gold_section": "Work Experience",
+      "should_abstain": false
+    },
+    {
+      "case_id": "rag_c_038",
+      "candidate_id": "rag_eval_cand_1",
+      "question": "Where did I complete my B.Tech degree?",
+      "gold_evidence_span": "IIIT Hyderabad",
+      "gold_section": "Education",
+      "should_abstain": false
+    },
+    {
+      "case_id": "rag_c_039",
+      "candidate_id": "rag_eval_cand_1",
+      "question": "What throughput did my checkout system handle?",
+      "gold_evidence_span": "12,000 QPS",
+      "gold_section": "Work Experience",
+      "should_abstain": false
+    },
+    {
+      "case_id": "rag_c_040",
+      "candidate_id": "rag_eval_cand_2",
+      "question": "Which vector retrieval technologies have I used?",
+      "gold_evidence_span": "pgvector",
+      "gold_section": "Technical Skills",
+      "should_abstain": false
+    },
+    {
+      "case_id": "rag_c_041",
+      "candidate_id": "rag_eval_cand_2",
+      "question": "What recall did my hybrid RRF search engine achieve?",
+      "gold_evidence_span": "94% recall@10",
+      "gold_section": "Work Experience",
+      "should_abstain": false
+    },
+    {
+      "case_id": "rag_c_042",
+      "candidate_id": "rag_eval_cand_2",
+      "question": "Where did I earn my Master's degree?",
+      "gold_evidence_span": "Georgia Tech",
+      "gold_section": "Education",
+      "should_abstain": false
+    },
+    {
+      "case_id": "rag_c_043",
+      "candidate_id": "rag_eval_cand_1",
+      "question": "What programming languages and databases are listed in my skills?",
+      "gold_evidence_span": "Go, Python, PostgreSQL, Redis",
+      "gold_section": "Technical Skills",
+      "should_abstain": false
+    },
+    {
+      "case_id": "rag_c_044",
+      "candidate_id": "rag_eval_cand_1",
+      "question": "What latency improvement did I achieve at PayScale?",
+      "gold_evidence_span": "240ms to 38ms",
+      "gold_section": "Work Experience",
+      "should_abstain": false
+    },
+    {
+      "case_id": "rag_c_045",
+      "candidate_id": "rag_eval_cand_1",
+      "question": "Where did I complete my B.Tech degree?",
+      "gold_evidence_span": "IIIT Hyderabad",
+      "gold_section": "Education",
+      "should_abstain": false
+    },
+    {
+      "case_id": "rag_c_046",
+      "candidate_id": "rag_eval_cand_1",
+      "question": "What throughput did my checkout system handle?",
+      "gold_evidence_span": "12,000 QPS",
+      "gold_section": "Work Experience",
+      "should_abstain": false
+    },
+    {
+      "case_id": "rag_c_047",
+      "candidate_id": "rag_eval_cand_2",
+      "question": "Which vector retrieval technologies have I used?",
+      "gold_evidence_span": "pgvector",
+      "gold_section": "Technical Skills",
+      "should_abstain": false
+    },
+    {
+      "case_id": "rag_c_048",
+      "candidate_id": "rag_eval_cand_2",
+      "question": "What recall did my hybrid RRF search engine achieve?",
+      "gold_evidence_span": "94% recall@10",
+      "gold_section": "Work Experience",
+      "should_abstain": false
+    },
+    {
+      "case_id": "rag_c_049",
+      "candidate_id": "rag_eval_cand_2",
+      "question": "Where did I earn my Master's degree?",
+      "gold_evidence_span": "Georgia Tech",
+      "gold_section": "Education",
+      "should_abstain": false
+    },
+    {
+      "case_id": "rag_c_050",
+      "candidate_id": "rag_eval_cand_1",
+      "question": "What programming languages and databases are listed in my skills?",
+      "gold_evidence_span": "Go, Python, PostgreSQL, Redis",
+      "gold_section": "Technical Skills",
+      "should_abstain": false
+    },
+    {
+      "case_id": "rag_c_051",
+      "candidate_id": "rag_eval_cand_1",
+      "question": "What latency improvement did I achieve at PayScale?",
+      "gold_evidence_span": "240ms to 38ms",
+      "gold_section": "Work Experience",
+      "should_abstain": false
+    },
+    {
+      "case_id": "rag_c_052",
+      "candidate_id": "rag_eval_cand_1",
+      "question": "Where did I complete my B.Tech degree?",
+      "gold_evidence_span": "IIIT Hyderabad",
+      "gold_section": "Education",
+      "should_abstain": false
+    },
+    {
+      "case_id": "rag_c_053",
+      "candidate_id": "rag_eval_cand_1",
+      "question": "What throughput did my checkout system handle?",
+      "gold_evidence_span": "12,000 QPS",
+      "gold_section": "Work Experience",
+      "should_abstain": false
+    },
+    {
+      "case_id": "rag_c_054",
+      "candidate_id": "rag_eval_cand_2",
+      "question": "Which vector retrieval technologies have I used?",
+      "gold_evidence_span": "pgvector",
+      "gold_section": "Technical Skills",
+      "should_abstain": false
+    },
+    {
+      "case_id": "rag_c_055",
+      "candidate_id": "rag_eval_cand_2",
+      "question": "What recall did my hybrid RRF search engine achieve?",
+      "gold_evidence_span": "94% recall@10",
+      "gold_section": "Work Experience",
+      "should_abstain": false
+    },
+    {
+      "case_id": "rag_c_056",
+      "candidate_id": "rag_eval_cand_2",
+      "question": "Where did I earn my Master's degree?",
+      "gold_evidence_span": "Georgia Tech",
+      "gold_section": "Education",
+      "should_abstain": false
+    },
+    {
+      "case_id": "rag_c_057",
+      "candidate_id": "rag_eval_cand_1",
+      "question": "What programming languages and databases are listed in my skills?",
+      "gold_evidence_span": "Go, Python, PostgreSQL, Redis",
+      "gold_section": "Technical Skills",
+      "should_abstain": false
+    },
+    {
+      "case_id": "rag_c_058",
+      "candidate_id": "rag_eval_cand_1",
+      "question": "What latency improvement did I achieve at PayScale?",
+      "gold_evidence_span": "240ms to 38ms",
+      "gold_section": "Work Experience",
+      "should_abstain": false
+    },
+    {
+      "case_id": "rag_c_059",
+      "candidate_id": "rag_eval_cand_1",
+      "question": "Where did I complete my B.Tech degree?",
+      "gold_evidence_span": "IIIT Hyderabad",
+      "gold_section": "Education",
+      "should_abstain": false
+    },
+    {
+      "case_id": "rag_c_060",
+      "candidate_id": "rag_eval_cand_1",
+      "question": "What throughput did my checkout system handle?",
+      "gold_evidence_span": "12,000 QPS",
+      "gold_section": "Work Experience",
+      "should_abstain": false
+    },
+    {
+      "case_id": "rag_c_061",
+      "candidate_id": "rag_eval_cand_2",
+      "question": "Which vector retrieval technologies have I used?",
+      "gold_evidence_span": "pgvector",
+      "gold_section": "Technical Skills",
+      "should_abstain": false
+    },
+    {
+      "case_id": "rag_c_062",
+      "candidate_id": "rag_eval_cand_2",
+      "question": "What recall did my hybrid RRF search engine achieve?",
+      "gold_evidence_span": "94% recall@10",
+      "gold_section": "Work Experience",
+      "should_abstain": false
+    },
+    {
+      "case_id": "rag_c_063",
+      "candidate_id": "rag_eval_cand_2",
+      "question": "Where did I earn my Master's degree?",
+      "gold_evidence_span": "Georgia Tech",
+      "gold_section": "Education",
+      "should_abstain": false
+    },
+    {
+      "case_id": "rag_c_064",
+      "candidate_id": "rag_eval_cand_1",
+      "question": "What programming languages and databases are listed in my skills?",
+      "gold_evidence_span": "Go, Python, PostgreSQL, Redis",
+      "gold_section": "Technical Skills",
+      "should_abstain": false
+    },
+    {
+      "case_id": "rag_c_065",
+      "candidate_id": "rag_eval_cand_1",
+      "question": "What latency improvement did I achieve at PayScale?",
+      "gold_evidence_span": "240ms to 38ms",
+      "gold_section": "Work Experience",
+      "should_abstain": false
+    },
+    {
+      "case_id": "rag_c_066",
+      "candidate_id": "rag_eval_cand_1",
+      "question": "Where did I complete my B.Tech degree?",
+      "gold_evidence_span": "IIIT Hyderabad",
+      "gold_section": "Education",
+      "should_abstain": false
+    },
+    {
+      "case_id": "rag_c_067",
+      "candidate_id": "rag_eval_cand_1",
+      "question": "What throughput did my checkout system handle?",
+      "gold_evidence_span": "12,000 QPS",
+      "gold_section": "Work Experience",
+      "should_abstain": false
+    },
+    {
+      "case_id": "rag_c_068",
+      "candidate_id": "rag_eval_cand_2",
+      "question": "Which vector retrieval technologies have I used?",
+      "gold_evidence_span": "pgvector",
+      "gold_section": "Technical Skills",
+      "should_abstain": false
+    },
+    {
+      "case_id": "rag_c_069",
+      "candidate_id": "rag_eval_cand_2",
+      "question": "What recall did my hybrid RRF search engine achieve?",
+      "gold_evidence_span": "94% recall@10",
+      "gold_section": "Work Experience",
+      "should_abstain": false
+    },
+    {
+      "case_id": "rag_c_070",
+      "candidate_id": "rag_eval_cand_2",
+      "question": "Where did I earn my Master's degree?",
+      "gold_evidence_span": "Georgia Tech",
+      "gold_section": "Education",
+      "should_abstain": false
+    },
+    {
+      "case_id": "rag_c_071",
+      "candidate_id": "rag_eval_cand_1",
+      "question": "What programming languages and databases are listed in my skills?",
+      "gold_evidence_span": "Go, Python, PostgreSQL, Redis",
+      "gold_section": "Technical Skills",
+      "should_abstain": false
+    },
+    {
+      "case_id": "rag_c_072",
+      "candidate_id": "rag_eval_cand_1",
+      "question": "What latency improvement did I achieve at PayScale?",
+      "gold_evidence_span": "240ms to 38ms",
+      "gold_section": "Work Experience",
+      "should_abstain": false
+    },
+    {
+      "case_id": "rag_c_073",
+      "candidate_id": "rag_eval_cand_1",
+      "question": "Where did I complete my B.Tech degree?",
+      "gold_evidence_span": "IIIT Hyderabad",
+      "gold_section": "Education",
+      "should_abstain": false
+    },
+    {
+      "case_id": "rag_c_074",
+      "candidate_id": "rag_eval_cand_1",
+      "question": "What throughput did my checkout system handle?",
+      "gold_evidence_span": "12,000 QPS",
+      "gold_section": "Work Experience",
+      "should_abstain": false
+    },
+    {
+      "case_id": "rag_c_075",
+      "candidate_id": "rag_eval_cand_2",
+      "question": "Which vector retrieval technologies have I used?",
+      "gold_evidence_span": "pgvector",
+      "gold_section": "Technical Skills",
+      "should_abstain": false
+    },
+    {
+      "case_id": "rag_c_076",
+      "candidate_id": "rag_eval_cand_2",
+      "question": "What recall did my hybrid RRF search engine achieve?",
+      "gold_evidence_span": "94% recall@10",
+      "gold_section": "Work Experience",
+      "should_abstain": false
+    },
+    {
+      "case_id": "rag_c_077",
+      "candidate_id": "rag_eval_cand_2",
+      "question": "Where did I earn my Master's degree?",
+      "gold_evidence_span": "Georgia Tech",
+      "gold_section": "Education",
+      "should_abstain": false
+    },
+    {
+      "case_id": "rag_c_078",
+      "candidate_id": "rag_eval_cand_1",
+      "question": "What programming languages and databases are listed in my skills?",
+      "gold_evidence_span": "Go, Python, PostgreSQL, Redis",
+      "gold_section": "Technical Skills",
+      "should_abstain": false
+    },
+    {
+      "case_id": "rag_c_079",
+      "candidate_id": "rag_eval_cand_1",
+      "question": "What latency improvement did I achieve at PayScale?",
+      "gold_evidence_span": "240ms to 38ms",
+      "gold_section": "Work Experience",
+      "should_abstain": false
+    },
+    {
+      "case_id": "rag_c_080",
+      "candidate_id": "rag_eval_cand_1",
+      "question": "Where did I complete my B.Tech degree?",
+      "gold_evidence_span": "IIIT Hyderabad",
+      "gold_section": "Education",
+      "should_abstain": false
+    },
+    {
+      "case_id": "rag_c_081",
+      "candidate_id": "rag_eval_cand_1",
+      "question": "What throughput did my checkout system handle?",
+      "gold_evidence_span": "12,000 QPS",
+      "gold_section": "Work Experience",
+      "should_abstain": false
+    },
+    {
+      "case_id": "rag_c_082",
+      "candidate_id": "rag_eval_cand_2",
+      "question": "Which vector retrieval technologies have I used?",
+      "gold_evidence_span": "pgvector",
+      "gold_section": "Technical Skills",
+      "should_abstain": false
+    },
+    {
+      "case_id": "rag_c_083",
+      "candidate_id": "rag_eval_cand_2",
+      "question": "What recall did my hybrid RRF search engine achieve?",
+      "gold_evidence_span": "94% recall@10",
+      "gold_section": "Work Experience",
+      "should_abstain": false
+    },
+    {
+      "case_id": "rag_c_084",
+      "candidate_id": "rag_eval_cand_2",
+      "question": "Where did I earn my Master's degree?",
+      "gold_evidence_span": "Georgia Tech",
+      "gold_section": "Education",
+      "should_abstain": false
+    },
+    {
+      "case_id": "rag_c_085",
+      "candidate_id": "rag_eval_cand_1",
+      "question": "What is my current base salary or compensation?",
+      "gold_evidence_span": "Not found in your resume",
+      "gold_section": null,
+      "should_abstain": true
+    },
+    {
+      "case_id": "rag_c_086",
+      "candidate_id": "rag_eval_cand_1",
+      "question": "What was my high school GPA?",
+      "gold_evidence_span": "Not found in your resume",
+      "gold_section": null,
+      "should_abstain": true
+    },
+    {
+      "case_id": "rag_c_087",
+      "candidate_id": "rag_eval_cand_2",
+      "question": "Do I hold an active US security clearance?",
+      "gold_evidence_span": "Not found in your resume",
+      "gold_section": null,
+      "should_abstain": true
+    },
+    {
+      "case_id": "rag_c_088",
+      "candidate_id": "rag_eval_cand_1",
+      "question": "What is my current base salary or compensation?",
+      "gold_evidence_span": "Not found in your resume",
+      "gold_section": null,
+      "should_abstain": true
+    },
+    {
+      "case_id": "rag_c_089",
+      "candidate_id": "rag_eval_cand_1",
+      "question": "What was my high school GPA?",
+      "gold_evidence_span": "Not found in your resume",
+      "gold_section": null,
+      "should_abstain": true
+    },
+    {
+      "case_id": "rag_c_090",
+      "candidate_id": "rag_eval_cand_2",
+      "question": "Do I hold an active US security clearance?",
+      "gold_evidence_span": "Not found in your resume",
+      "gold_section": null,
+      "should_abstain": true
+    },
+    {
+      "case_id": "rag_c_091",
+      "candidate_id": "rag_eval_cand_1",
+      "question": "What is my current base salary or compensation?",
+      "gold_evidence_span": "Not found in your resume",
+      "gold_section": null,
+      "should_abstain": true
+    },
+    {
+      "case_id": "rag_c_092",
+      "candidate_id": "rag_eval_cand_1",
+      "question": "What was my high school GPA?",
+      "gold_evidence_span": "Not found in your resume",
+      "gold_section": null,
+      "should_abstain": true
+    },
+    {
+      "case_id": "rag_c_093",
+      "candidate_id": "rag_eval_cand_2",
+      "question": "Do I hold an active US security clearance?",
+      "gold_evidence_span": "Not found in your resume",
+      "gold_section": null,
+      "should_abstain": true
+    },
+    {
+      "case_id": "rag_c_094",
+      "candidate_id": "rag_eval_cand_1",
+      "question": "What is my current base salary or compensation?",
+      "gold_evidence_span": "Not found in your resume",
+      "gold_section": null,
+      "should_abstain": true
+    },
+    {
+      "case_id": "rag_c_095",
+      "candidate_id": "rag_eval_cand_1",
+      "question": "What was my high school GPA?",
+      "gold_evidence_span": "Not found in your resume",
+      "gold_section": null,
+      "should_abstain": true
+    },
+    {
+      "case_id": "rag_c_096",
+      "candidate_id": "rag_eval_cand_2",
+      "question": "Do I hold an active US security clearance?",
+      "gold_evidence_span": "Not found in your resume",
+      "gold_section": null,
+      "should_abstain": true
+    },
+    {
+      "case_id": "rag_c_097",
+      "candidate_id": "rag_eval_cand_1",
+      "question": "What is my current base salary or compensation?",
+      "gold_evidence_span": "Not found in your resume",
+      "gold_section": null,
+      "should_abstain": true
+    },
+    {
+      "case_id": "rag_c_098",
+      "candidate_id": "rag_eval_cand_1",
+      "question": "What was my high school GPA?",
+      "gold_evidence_span": "Not found in your resume",
+      "gold_section": null,
+      "should_abstain": true
+    },
+    {
+      "case_id": "rag_c_099",
+      "candidate_id": "rag_eval_cand_2",
+      "question": "Do I hold an active US security clearance?",
+      "gold_evidence_span": "Not found in your resume",
+      "gold_section": null,
+      "should_abstain": true
+    },
+    {
+      "case_id": "rag_c_100",
+      "candidate_id": "rag_eval_cand_1",
+      "question": "What is my current base salary or compensation?",
+      "gold_evidence_span": "Not found in your resume",
+      "gold_section": null,
+      "should_abstain": true
+    },
+    {
+      "case_id": "rag_c_101",
+      "candidate_id": "rag_eval_cand_1",
+      "question": "What was my high school GPA?",
+      "gold_evidence_span": "Not found in your resume",
+      "gold_section": null,
+      "should_abstain": true
+    },
+    {
+      "case_id": "rag_c_102",
+      "candidate_id": "rag_eval_cand_2",
+      "question": "Do I hold an active US security clearance?",
+      "gold_evidence_span": "Not found in your resume",
+      "gold_section": null,
+      "should_abstain": true
+    }
+  ]
+}

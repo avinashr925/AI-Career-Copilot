@@ -1,0 +1,222 @@
+import os
+import numpy as np
+import pytest
+from typing import Any, Dict, List, Optional, Tuple
+from app.models.job import JobModel
+from app.models.rag import DocumentChunk
+
+# Set required secrets/config for test runs before importing app.config
+os.environ.setdefault(
+    "INTERNAL_API_SECRET",
+    "test_internal_api_secret_at_least_32_characters_long",
+)
+os.environ.setdefault(
+    "DATABASE_URL",
+    "postgresql+asyncpg://postgres:postgres@localhost:5432/career_copilot_test",
+)
+
+
+class InMemoryAsyncVectorStore:
+    """In-memory async test double matching PgVectorStoreService for unit tests."""
+
+    def __init__(self) -> None:
+        self.jobs: Dict[str, Tuple[JobModel, List[float]]] = {}
+        self.chunks: Dict[str, List[Tuple[DocumentChunk, List[float]]]] = {}
+        self.feedback: Dict[str, List[Tuple[str, str]]] = {}
+
+    async def upsert_job(self, job: JobModel, embedding: List[float], session: Any = None) -> None:
+        self.jobs[job.job_id] = (job, embedding)
+
+    async def upsert_jobs_batch(
+        self, jobs_with_embeddings: List[Tuple[JobModel, List[float]]], session: Any = None
+    ) -> None:
+        for job, emb in jobs_with_embeddings:
+            self.jobs[job.job_id] = (job, emb)
+
+    async def search_jobs(
+        self,
+        query_vector: List[float],
+        top_k: int = 20,
+        filters: Optional[Dict[str, Any]] = None,
+        session: Any = None,
+    ) -> List[Tuple[JobModel, float]]:
+        filters = filters or {}
+        q = np.array(query_vector, dtype=np.float32)
+        qn = np.linalg.norm(q)
+        if qn == 0:
+            return []
+        scored: List[Tuple[JobModel, float]] = []
+        for job, emb in self.jobs.values():
+            if filters.get("is_internship") is not None and job.is_internship != filters["is_internship"]:
+                continue
+            if filters.get("workplace_type") and job.workplace_type != filters["workplace_type"].lower():
+                continue
+            if filters.get("experience_level") and job.experience_level != filters["experience_level"].lower():
+                continue
+            v = np.array(emb, dtype=np.float32)
+            vn = np.linalg.norm(v)
+            if vn == 0:
+                continue
+            scored.append((job, float(np.dot(q, v) / (qn * vn))))
+        scored.sort(key=lambda x: x[1], reverse=True)
+        return scored[:top_k]
+
+    async def hybrid_search_jobs(
+        self,
+        query_text: str,
+        query_vector: List[float],
+        top_k: int = 100,
+        filters: Optional[Dict[str, Any]] = None,
+        rrf_k: int = 60,
+        session: Any = None,
+    ) -> List[Tuple[JobModel, float, float]]:
+        dense = await self.search_jobs(query_vector, top_k=top_k, filters=filters)
+        q_terms = set((query_text or "").lower().split())
+        lex_scored = []
+        for j, _ in dense:
+            txt = f"{j.title} {j.company} {j.description} {' '.join(j.required_skills)}".lower()
+            lex_scored.append((j, sum(1 for t in q_terms if t in txt)))
+        lex_scored.sort(key=lambda x: x[1], reverse=True)
+
+        by_id: Dict[str, Tuple[JobModel, float, float]] = {}
+        for rank, (j, sim) in enumerate(dense, start=1):
+            by_id[j.job_id] = (j, 1.0 / (rrf_k + rank), sim)
+        for rank, (j, score) in enumerate(lex_scored, start=1):
+            if score > 0 and j.job_id in by_id:
+                jm, rrf_s, sim = by_id[j.job_id]
+                by_id[j.job_id] = (jm, rrf_s + 1.0 / (rrf_k + rank), sim)
+        out = list(by_id.values())
+        out.sort(key=lambda x: x[1], reverse=True)
+        return out[:top_k]
+
+    async def record_match_feedback(
+        self, user_ref: str, external_job_id: str, signal: str, session: Any = None
+    ) -> bool:
+        self.feedback.setdefault(user_ref, []).append((external_job_id, signal))
+        return True
+
+    async def get_candidate_feedback_signals(self, user_ref: str, session: Any = None) -> Dict[str, Any]:
+        dismissed: set[str] = set()
+        saved: set[str] = set()
+        liked_companies: set[str] = set()
+        for jid, sig in self.feedback.get(user_ref, []):
+            if sig in ("dismiss", "thumbs_down"):
+                dismissed.add(jid)
+            elif sig in ("save", "apply", "thumbs_up"):
+                saved.add(jid)
+                pair = self.jobs.get(jid)
+                if pair:
+                    liked_companies.add(pair[0].company.lower())
+        return {"dismissed_jobs": dismissed, "saved_jobs": saved, "liked_companies": liked_companies}
+
+    async def get_job_by_id(self, job_id: str, session: Any = None) -> Optional[JobModel]:
+        pair = self.jobs.get(job_id)
+        return pair[0] if pair else None
+
+    async def list_all_jobs(self, limit: int = 100, offset: int = 0, session: Any = None) -> List[JobModel]:
+        items = [j for j, _ in self.jobs.values()]
+        return items[offset : offset + limit]
+
+    async def count_jobs(self, session: Any = None) -> int:
+        return len(self.jobs)
+
+    async def upsert_document_chunks(
+        self, chunks_with_embeddings: List[Tuple[DocumentChunk, List[float]]], session: Any = None
+    ) -> None:
+        if not chunks_with_embeddings:
+            return
+        cand_id = chunks_with_embeddings[0][0].metadata.candidate_id or "anonymous"
+        self.chunks[cand_id] = list(chunks_with_embeddings)
+
+    async def search_document_chunks(
+        self, candidate_id: str, query_vector: List[float], top_k: int = 4, session: Any = None
+    ) -> List[Tuple[DocumentChunk, float]]:
+        q = np.array(query_vector, dtype=np.float32)
+        qn = np.linalg.norm(q)
+        if qn == 0:
+            return []
+        scored: List[Tuple[DocumentChunk, float]] = []
+        for chunk, emb in self.chunks.get(candidate_id, []):
+            v = np.array(emb, dtype=np.float32)
+            vn = np.linalg.norm(v)
+            if vn == 0:
+                continue
+            scored.append((chunk, float(np.dot(q, v) / (qn * vn))))
+        scored.sort(key=lambda x: x[1], reverse=True)
+        return scored[:top_k]
+
+    async def hybrid_search_jobs(
+        self,
+        query_text: str,
+        query_vector: List[float],
+        top_k: int = 100,
+        filters: Optional[Dict[str, Any]] = None,
+        rrf_k: int = 60,
+        session: Any = None,
+    ) -> List[Tuple[JobModel, float, float]]:
+        dense = await self.search_jobs(query_vector, top_k=top_k, filters=filters)
+        q_terms = set((query_text or "").lower().split())
+        lex_scored = []
+        for j, _ in dense:
+            txt = f"{j.title} {j.company} {j.description} {' '.join(j.required_skills)}".lower()
+            lex_scored.append((j, sum(1 for t in q_terms if t in txt)))
+        lex_scored.sort(key=lambda x: x[1], reverse=True)
+
+        by_id: Dict[str, Tuple[JobModel, float, float]] = {}
+        for rank, (j, sim) in enumerate(dense, start=1):
+            by_id[j.job_id] = (j, 1.0 / (rrf_k + rank), sim)
+        for rank, (j, score) in enumerate(lex_scored, start=1):
+            if score > 0 and j.job_id in by_id:
+                jm, rrf_s, sim = by_id[j.job_id]
+                by_id[j.job_id] = (jm, rrf_s + 1.0 / (rrf_k + rank), sim)
+        out = list(by_id.values())
+        out.sort(key=lambda x: x[1], reverse=True)
+        return out[:top_k]
+
+    async def record_match_feedback(
+        self, user_ref: str, external_job_id: str, signal: str, session: Any = None
+    ) -> bool:
+        self.feedback.setdefault(user_ref, []).append((external_job_id, signal))
+        return True
+
+    async def get_candidate_feedback_signals(self, user_ref: str, session: Any = None) -> Dict[str, Any]:
+        dismissed: set[str] = set()
+        saved: set[str] = set()
+        liked_companies: set[str] = set()
+        for jid, sig in self.feedback.get(user_ref, []):
+            if sig in ("dismiss", "thumbs_down"):
+                dismissed.add(jid)
+            elif sig in ("save", "apply", "thumbs_up"):
+                saved.add(jid)
+                pair = self.jobs.get(jid)
+                if pair:
+                    liked_companies.add(pair[0].company.lower())
+        return {"dismissed_jobs": dismissed, "saved_jobs": saved, "liked_companies": liked_companies}
+
+    async def delete_candidate_chunks(self, candidate_id: str, session: Any = None) -> None:
+        self.chunks.pop(candidate_id, None)
+
+    async def count_chunks_for_candidate(self, candidate_id: str, session: Any = None) -> int:
+        return len(self.chunks.get(candidate_id, []))
+
+
+@pytest.fixture(autouse=True)
+def patch_vector_store_for_unit_tests(monkeypatch, request):
+    """Use InMemoryAsyncVectorStore for unit tests when no live Postgres is requested."""
+    if os.environ.get("RUN_PG_INTEGRATION") == "1" or request.node.get_closest_marker("integration"):
+        return
+    fake_store = InMemoryAsyncVectorStore()
+    import app.services.vector_store as vs_mod
+    import app.services.job_ingestion as ji_mod
+    import app.services.rag as rag_mod
+    import app.services.agent_tools as agent_tools_mod
+    import app.services.evaluator as eval_mod
+    import app.services.search_pipeline as sp_mod
+
+    monkeypatch.setattr(vs_mod, "vector_store", fake_store)
+    monkeypatch.setattr(ji_mod, "vector_store", fake_store)
+    monkeypatch.setattr(ji_mod.job_ingestion_service, "vector_store", fake_store)
+    monkeypatch.setattr(rag_mod, "vector_store", fake_store)
+    monkeypatch.setattr(agent_tools_mod, "vector_store", fake_store)
+    monkeypatch.setattr(eval_mod, "vector_store", fake_store)
+    monkeypatch.setattr(sp_mod, "vector_store", fake_store)

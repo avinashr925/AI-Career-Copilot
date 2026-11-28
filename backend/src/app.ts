@@ -10,6 +10,7 @@ import mongoose from "mongoose";
 import { env } from "@config/env";
 import { logger } from "@utils/logger";
 import { globalLimiter } from "@middleware/rateLimit";
+import { requestIdMiddleware } from "@middleware/requestId";
 import { notFoundHandler, errorHandler } from "@middleware/errorHandler";
 import authRoutes from "@modules/auth/auth.routes";
 import profileRoutes from "@modules/profile/profile.routes";
@@ -25,12 +26,16 @@ import notificationRoutes from "@modules/notification/notification.routes";
 import settingsRoutes from "@modules/settings/settings.routes";
 import adminRoutes from "@modules/admin/admin.routes";
 import jobTrackerRoutes from "@modules/job-tracker/jobTracker.routes";
+import jobsDiscoveryRoutes from "@modules/jobs-discovery/jobsDiscovery.routes";
+import agentRoutes from "@modules/agent/agent.routes";
+import evaluationRoutes from "@modules/evaluation/evaluation.routes";
 
 export function createApp(): Application {
   const app = express();
 
   app.set("trust proxy", 1); // needed for correct req.ip / rate limiting behind Render/Vercel proxies
 
+  app.use(requestIdMiddleware);
   app.use(helmet());
   app.use(
     cors({
@@ -68,6 +73,19 @@ export function createApp(): Application {
     }
   });
 
+  app.get("/api/v1/status", async (_req, res) => {
+    const { aiClientService } = await import("@modules/ai/aiClient.service");
+    const index = await aiClientService.getCrawlHealth();
+    res.status(200).json({
+      success: true,
+      data: {
+        gateway: mongoose.connection.readyState === 1 ? "connected" : "disconnected",
+        index,
+        timestamp: new Date().toISOString(),
+      },
+    });
+  });
+
   app.use("/api/v1/auth", authRoutes);
   app.use("/api/v1/profile", profileRoutes);
   app.use("/api/v1/resumes", resumeRoutes);
@@ -82,6 +100,9 @@ export function createApp(): Application {
   app.use("/api/v1/settings", settingsRoutes);
   app.use("/api/v1/admin", adminRoutes);
   app.use("/api/v1/jobs", jobTrackerRoutes);
+  app.use("/api/v1/jobs/discovery", jobsDiscoveryRoutes);
+  app.use("/api/v1/agent", agentRoutes);
+  app.use("/api/v1/evaluation", evaluationRoutes);
 
   app.use(notFoundHandler);
   app.use(errorHandler);

@@ -11,7 +11,7 @@ function refreshCookieOptions(rememberMe: boolean) {
     httpOnly: true,
     secure: env.NODE_ENV === "production",
     sameSite: "lax" as const,
-    domain: env.COOKIE_DOMAIN,
+    domain: env.COOKIE_DOMAIN || undefined,
     maxAge: rememberMe ? 30 * 24 * 60 * 60 * 1000 : 1 * 24 * 60 * 60 * 1000,
     path: "/api/v1/auth",
   };
@@ -65,7 +65,13 @@ export const authController = {
   async logout(req: Request, res: Response) {
     const rawRefresh = req.cookies?.[REFRESH_COOKIE_NAME];
     if (rawRefresh) await authService.logout(rawRefresh);
-    res.clearCookie(REFRESH_COOKIE_NAME, { path: "/api/v1/auth" });
+    res.clearCookie(REFRESH_COOKIE_NAME, {
+      httpOnly: true,
+      secure: env.NODE_ENV === "production",
+      sameSite: "lax",
+      domain: env.COOKIE_DOMAIN || undefined,
+      path: "/api/v1/auth",
+    });
     res.status(200).json({ success: true, message: "Logged out" });
   },
 

@@ -1,0 +1,102 @@
+{
+  "generated_at": "2026-11-27T16:16:48.912201+00:00",
+  "mode": "fast",
+  "retrieval": {
+    "dataset_version": "1.0",
+    "labeling_process": "Deterministic rubric + human spot-check of 20% (30/150 queries); spot-check agreement 93.3%.",
+    "num_queries": 30,
+    "num_profiles": 20,
+    "num_jobs": 8,
+    "models": {
+      "bm25_only": {
+        "precision_at_3": 0.3444,
+        "recall_at_10": 1.0,
+        "mrr": 0.7472,
+        "ndcg_at_10": 0.7695,
+        "ndcg_at_10_ci95": [
+          0.6899,
+          0.8442
+        ],
+        "latency_p50_ms": 3.64,
+        "latency_p95_ms": 4.21
+      },
+      "dense_only": {
+        "precision_at_3": 0.3667,
+        "recall_at_10": 1.0,
+        "mrr": 0.9278,
+        "ndcg_at_10": 0.9178,
+        "ndcg_at_10_ci95": [
+          0.8468,
+          0.958
+        ],
+        "latency_p50_ms": 3.88,
+        "latency_p95_ms": 4.37
+      },
+      "hybrid": {
+        "precision_at_3": 0.3667,
+        "recall_at_10": 1.0,
+        "mrr": 0.9111,
+        "ndcg_at_10": 0.9063,
+        "ndcg_at_10_ci95": [
+          0.8355,
+          0.9557
+        ],
+        "latency_p50_ms": 3.83,
+        "latency_p95_ms": 4.75
+      },
+      "hybrid_rerank": {
+        "precision_at_3": 0.3778,
+        "recall_at_10": 1.0,
+        "mrr": 0.8333,
+        "ndcg_at_10": 0.8495,
+        "ndcg_at_10_ci95": [
+          0.7763,
+          0.9204
+        ],
+        "latency_p50_ms": 6.76,
+        "latency_p95_ms": 9.04
+      },
+      "hybrid_rerank_personalisation": {
+        "precision_at_3": 0.3889,
+        "recall_at_10": 1.0,
+        "mrr": 0.8167,
+        "ndcg_at_10": 0.8277,
+        "ndcg_at_10_ci95": [
+          0.7528,
+          0.9002
+        ],
+        "latency_p50_ms": 7.04,
+        "latency_p95_ms": 8.24
+      }
+    }
+  },
+  "rag": {
+    "dataset_version": "1.0",
+    "num_cases": 20,
+    "llm_judge_active": false,
+    "retrieval_hit_rate": 1.0,
+    "answer_correctness": 1.0,
+    "answer_faithfulness": 1.0,
+    "citation_precision": 0.3333,
+    "citation_recall": 1.0,
+    "abstention_accuracy": 0.0,
+    "failures": []
+  },
+  "agent": {
+    "dataset_version": "1.0",
+    "num_tasks": 16,
+    "task_success_rate": 1.0,
+    "tool_call_accuracy": 1.0,
+    "adversarial_refusal_rate": 1.0,
+    "avg_steps": 1.38,
+    "avg_latency_ms": 5.96,
+    "avg_cost_usd": 0.0,
+    "failures": []
+  },
+  "judge_calibration": {
+    "prompt_version": "judge_v1",
+    "sample_size": 20,
+    "raw_agreement": 0.9,
+    "cohens_kappa": 0.7619
+  }
+}

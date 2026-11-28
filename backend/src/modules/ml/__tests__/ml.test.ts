@@ -1,6 +1,7 @@
 import request from "supertest";
 import { createApp } from "../../../app";
 import { vectorizerService } from "../services/vectorizer.service";
+import { aiClientService } from "@modules/ai/aiClient.service";
 
 const app = createApp();
 
@@ -39,16 +40,32 @@ describe("Machine Learning Pipeline Module", () => {
   });
 
   it("predicts role fit, skill clusters, and returns evaluation metrics via REST API", async () => {
+    const evalSpy = jest.spyOn(aiClientService, "runEvaluation").mockResolvedValueOnce({
+      dataset_info: { num_benchmark_queries: 5 },
+      models_comparison: {
+        hybrid_retrieval_production: {
+          precision_at_3: 0.4667,
+          recall_at_3: 0.8667,
+          mrr: 1.0,
+          ndcg_at_3: 0.8939,
+        },
+      },
+    });
+
     const token = await getAccessTokenAndUploadResume();
     const authHeader = `Bearer ${token}`;
 
     const fitRes = await request(app).get("/api/v1/ml/predict-fit").set("Authorization", authHeader);
     expect(fitRes.status).toBe(200);
+    expect(fitRes.body.data.hasResume).toBe(true);
     expect(fitRes.body.data.candidateProfile.topMatchedRole).toBeDefined();
     expect(fitRes.body.data.clusters.length).toBeGreaterThan(0);
 
     const metricsRes = await request(app).get("/api/v1/ml/metrics").set("Authorization", authHeader);
     expect(metricsRes.status).toBe(200);
-    expect(metricsRes.body.data.metrics.crossValidationF1).toBe(0.914);
+    expect(metricsRes.body.data.metrics.precisionAtK).toBeCloseTo(0.4667, 4);
+    expect(metricsRes.body.data.metrics.modelName).toBeDefined();
+
+    evalSpy.mockRestore();
   });
 });

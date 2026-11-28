@@ -82,7 +82,7 @@ export const careerIntelligenceService = {
 
       return {
         company: compName,
-        matchPercentage: Math.max(45, matchPercentage),
+        matchPercentage: Math.min(100, Math.max(0, matchPercentage)),
         requiredSkills: required,
         matchedSkills,
         missingSkills,

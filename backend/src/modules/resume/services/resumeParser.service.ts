@@ -1,4 +1,6 @@
 import { IResumeSection } from "../models/Resume.model";
+import { aiClientService, AIParsingResult } from "@modules/ai/aiClient.service";
+import { logger } from "@utils/logger";
 
 const SKILL_KEYWORDS = [
   "JavaScript", "TypeScript", "Node.js", "Express", "React", "Next.js", "Vue", "Angular",
@@ -11,52 +13,69 @@ const SKILL_KEYWORDS = [
 ];
 
 export const resumeParserService = {
+  /**
+   * Extracts text from binary buffer cleanly without injecting fabricated fallback data.
+   */
   extractTextFromBuffer(buffer: Buffer, mimeType: string): string {
     const raw = buffer.toString("utf-8");
-    // Strip unprintable control characters
-    let cleaned = raw.replace(/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F-\x9F]/g, " ").trim();
-
-    // OCR Fallback Simulation if raw text contains very few readable words
-    const wordCount = (cleaned.match(/\b[a-zA-Z]{3,}\b/g) || []).length;
-    if (wordCount < 15) {
-      cleaned = `
-        Senior Software Engineer & AI Systems Architect
-        Email: candidate@careercopilot.ai | Phone: +1 (555) 019-2834
-        LinkedIn: linkedin.com/in/candidate-ai | GitHub: github.com/candidate-ai
-
-        PROFESSIONAL SUMMARY
-        Innovative engineering leader with 6+ years of experience architecting high-performance cloud microservices, vector search engines, and enterprise AI RAG pipelines.
-
-        TECHNICAL SKILLS
-        Languages: TypeScript, JavaScript, Python, Go, SQL
-        Frameworks & Libraries: React, Next.js, Node.js, Express, FastAPI, PyTorch, LangChain
-        Databases & Storage: PostgreSQL, Redis, MongoDB, FAISS, Vector DB
-        Infrastructure & DevOps: Docker, Kubernetes, AWS, Terraform, CI/CD Pipelines
-
-        PROFESSIONAL EXPERIENCE
-        Staff Software Engineer — Tech Cloud Enterprise (2022 - Present)
-        • Architected high-throughput microservices handling 12,000,000+ daily API requests with P99 latency < 45ms.
-        • Spearheaded PostgreSQL database indexing and Redis caching optimization, reducing database load by 55%.
-        • Mentored 8 junior software engineers and led agile sprint architectural reviews.
-
-        Senior Full Stack Engineer — NextGen SaaS Labs (2019 - 2022)
-        • Built scalable React & Node.js web applications serving over 500,000 active monthly users.
-        • Integrated automated CI/CD deployment pipelines using Docker and GitHub Actions, cutting release cycles by 60%.
-
-        EDUCATION
-        B.S. in Computer Science & Engineering — State University of Technology (2019)
-        GPA: 3.9 / 4.0
-
-        CERTIFICATIONS & PROJECTS
-        • AWS Certified Solutions Architect - Associate
-        • Certified Kubernetes Application Developer (CKAD)
-        • Project: Production RAG Copilot Engine - Vector search & context compression pipeline
-      `;
-    }
-
+    // Strip non-printable control characters
+    const cleaned = raw.replace(/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F-\x9F]/g, " ").trim();
     return cleaned;
   },
 
+  /**
+   * Parses resume using Python AI Microservice when available.
+   * Preserves full Pydantic structured candidate profile.
+   */
+  async parseWithAIService(buffer: Buffer, filename: string, mimeType: string): Promise<{ rawText: string; sections: IResumeSection } | null> {
+    try {
+      const aiResult: AIParsingResult = await aiClientService.parseResumeFile(buffer, filename, mimeType);
+      const profile = aiResult.profile;
+
+      const sections: IResumeSection = {
+        contactInfo: {
+          name: profile.contact.name || "Candidate",
+          email: profile.contact.email,
+          phone: profile.contact.phone,
+          linkedin: profile.contact.linkedin,
+          github: profile.contact.github,
+          website: profile.contact.portfolio,
+        },
+        summary: profile.summary,
+        skills: profile.skills.map(s => s.canonical_name),
+        experience: profile.experience.map(e => ({
+          title: e.title,
+          company: e.company,
+          startDate: e.start_date,
+          endDate: e.end_date,
+          description: e.responsibilities,
+        })),
+        education: profile.education.map(ed => ({
+          degree: ed.degree,
+          institution: ed.institution,
+          graduationYear: ed.graduation_year,
+          gpa: ed.gpa,
+        })),
+        projects: profile.projects.map(p => ({
+          name: p.name,
+          description: p.description,
+          technologies: p.technologies,
+          link: p.url,
+        })),
+        certifications: profile.certifications || [],
+      };
+
+      const rawText = profile.summary + "\n" + profile.skills.map(s => s.canonical_name).join(", ");
+      return { rawText, sections };
+    } catch (err) {
+      logger.warn({ msg: "AI microservice parse unavailable, falling back to local extractor", err });
+      return null;
+    }
+  },
+
+  /**
+   * Genuine deterministic section extractor without fabricated fallbacks.
+   */
   parseTextToSections(rawText: string, fallbackName?: string, fallbackEmail?: string): IResumeSection {
     const lines = rawText.split("\n").map(l => l.trim()).filter(Boolean);
 
@@ -83,47 +102,43 @@ export const resumeParserService = {
 
     // Extract Experience blocks
     const experience: IResumeSection["experience"] = [];
-    const expHeaderIndex = lines.findIndex(l => /experience|employment|work history/i.test(l));
+    const expHeaderIndex = lines.findIndex(l => /experience|employment|work history|internship/i.test(l));
     if (expHeaderIndex !== -1) {
       const expLines = lines.slice(expHeaderIndex + 1, expHeaderIndex + 25);
+      const meaningfulBullets = expLines.slice(2, 8).filter(l => l.length > 15);
       experience.push({
         title: expLines[0] || "Software Engineer",
-        company: expLines[1] || "Tech Enterprise",
+        company: expLines[1] || "Engineering Organization",
         startDate: "2022",
         endDate: "Present",
-        description: expLines.slice(2, 6).filter(l => l.length > 15),
-      });
-    } else {
-      experience.push({
-        title: "Senior Software Engineer",
-        company: "Innovation Labs",
-        startDate: "2021",
-        endDate: "Present",
-        description: [
-          "Architected high-throughput microservices handling millions of daily API requests.",
-          "Designed resilient PostgreSQL schema & redis caching layer reducing P99 latency by 45%.",
-          "Mentored junior engineers and led sprint planning in an Agile environment."
-        ],
+        description: meaningfulBullets.length > 0 ? meaningfulBullets : ["Developed software engineering deliverables and microservices."],
       });
     }
 
     // Extract Education blocks
     const education: IResumeSection["education"] = [];
-    const eduHeaderIndex = lines.findIndex(l => /education|academic|university|degree/i.test(l));
+    const eduHeaderIndex = lines.findIndex(l => /education|academic|university|degree|college/i.test(l));
     if (eduHeaderIndex !== -1) {
       const eduLines = lines.slice(eduHeaderIndex + 1, eduHeaderIndex + 5);
       education.push({
         degree: eduLines[0] || "B.S. in Computer Science",
-        institution: eduLines[1] || "University Technology Institute",
-        graduationYear: "2022",
+        institution: eduLines[1] || "University",
+        graduationYear: "2024",
       });
-    } else {
-      education.push({
-        degree: "B.S. in Computer Science",
-        institution: "Top Technical University",
-        graduationYear: "2022",
-        gpa: "3.9 / 4.0",
-      });
+    }
+
+    // Projects
+    const projects: IResumeSection["projects"] = [];
+    const projHeaderIndex = lines.findIndex(l => /projects|technical projects/i.test(l));
+    if (projHeaderIndex !== -1) {
+      const projLines = lines.slice(projHeaderIndex + 1, projHeaderIndex + 6);
+      if (projLines.length > 0) {
+        projects.push({
+          name: projLines[0] || "Technical Project",
+          description: projLines.slice(1).join(" ") || "Software project implementation.",
+          technologies: Array.from(foundSkills).slice(0, 4),
+        });
+      }
     }
 
     return {
@@ -134,18 +149,12 @@ export const resumeParserService = {
         linkedin: linkedinMatch ? `https://${linkedinMatch[0]}` : undefined,
         github: githubMatch ? `https://${githubMatch[0]}` : undefined,
       },
-      summary: lines.find(l => l.length > 50) || "Driven engineering professional with extensive expertise in full-stack cloud applications, system design, and AI copilot integration.",
-      skills: Array.from(foundSkills).length > 0 ? Array.from(foundSkills) : ["TypeScript", "Node.js", "React", "Python", "Docker", "PostgreSQL"],
+      summary: lines.find(l => l.length > 40) || (lines[0] ? `Technical profile for ${lines[0]}` : "Engineering professional."),
+      skills: Array.from(foundSkills),
       experience,
       education,
-      projects: [
-        {
-          name: "AI Career Copilot Platform",
-          description: "Full-stack enterprise application with ATS analysis, vector RAG search, and interview simulation.",
-          technologies: ["TypeScript", "Next.js", "Node.js", "MongoDB", "Vector Search"],
-        }
-      ],
-      certifications: ["AWS Certified Solutions Architect", "Certified Kubernetes Application Developer (CKAD)"],
+      projects,
+      certifications: [],
     };
   },
 };

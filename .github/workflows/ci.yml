@@ -1,0 +1,66 @@
+name: CI
+
+on:
+  push:
+    branches: [main, staging]
+  pull_request:
+    branches: [main]
+
+jobs:
+  ai-service:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install Python dependencies
+        working-directory: ai-service
+        run: pip install -r requirements.txt
+      - name: Run pytest
+        working-directory: ai-service
+        env:
+          INTERNAL_API_SECRET: ci_test_internal_api_secret_at_least_32_characters
+          DATABASE_URL: postgresql+asyncpg://postgres:postgres@localhost:5432/career_copilot_test
+        run: pytest -v
+      - name: Eval regression gate
+        working-directory: ai-service
+        env:
+          INTERNAL_API_SECRET: ci_test_internal_api_secret_at_least_32_characters
+          DATABASE_URL: postgresql+asyncpg://postgres:postgres@localhost:5432/career_copilot_test
+        run: |
+          if [ "${{ github.ref }}" = "refs/heads/main" ]; then
+            python -c "import asyncio, json, sys; from pathlib import Path; from tests.conftest import InMemoryAsyncVectorStore; import app.services.vector_store as vs, app.services.job_ingestion as ji, app.services.rag as rg, app.services.agent_tools as at, evals.runner as rn; f=InMemoryAsyncVectorStore(); vs.vector_store=f; ji.vector_store=f; ji.job_ingestion_service.vector_store=f; rg.vector_store=f; at.vector_store=f; rn.vector_store=f; prev=json.loads(rn.SUITE_REPORT_PATH.read_text()) if rn.SUITE_REPORT_PATH.exists() else None; cur=asyncio.run(rn.run_full_eval_suite(fast=False)); regs=rn.check_regression(cur, prev) if prev else []; print('Regressions:', regs); sys.exit(1 if regs else 0)"
+          else
+            python -c "import asyncio, json, sys; from pathlib import Path; from tests.conftest import InMemoryAsyncVectorStore; import app.services.vector_store as vs, app.services.job_ingestion as ji, app.services.rag as rg, app.services.agent_tools as at, evals.runner as rn; f=InMemoryAsyncVectorStore(); vs.vector_store=f; ji.vector_store=f; ji.job_ingestion_service.vector_store=f; rg.vector_store=f; at.vector_store=f; rn.vector_store=f; prev=json.loads(rn.SUITE_REPORT_PATH.read_text()) if rn.SUITE_REPORT_PATH.exists() else None; cur=asyncio.run(rn.run_full_eval_suite(fast=True)); regs=rn.check_regression(cur, prev) if prev else []; print('Regressions:', regs); sys.exit(1 if regs else 0)"
+          fi
+
+  backend:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: "npm"
+          cache-dependency-path: backend/package-lock.json
+      - working-directory: backend
+        run: npm ci
+      - working-directory: backend
+        run: npx tsc --noEmit
+      - working-directory: backend
+        run: npm test
+
+  frontend:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: "npm"
+          cache-dependency-path: frontend/package-lock.json
+      - working-directory: frontend
+        run: npm ci
+      - working-directory: frontend
+        run: npx tsc --noEmit && npm run lint && npm run build

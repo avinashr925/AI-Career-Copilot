@@ -1,5 +1,6 @@
 import { Request, Response } from "express";
 import { adminService } from "./services/admin.service";
+import { aiClientService } from "@modules/ai/aiClient.service";
 
 export const adminController = {
   async getUsers(req: Request, res: Response) {
@@ -22,5 +23,16 @@ export const adminController = {
     }
     const updated = await adminService.updateUserRole(userId, role);
     res.status(200).json({ success: true, data: { user: updated }, message: "User role updated" });
+  },
+
+  async getCrawlHealth(_req: Request, res: Response) {
+    const data = await aiClientService.getCrawlHealth();
+    res.status(200).json({ success: true, data });
+  },
+
+  async triggerCrawl(req: Request, res: Response) {
+    const source = typeof req.query.source === "string" ? req.query.source : undefined;
+    const data = await aiClientService.triggerCrawl(source);
+    res.status(200).json({ success: true, data });
   },
 };

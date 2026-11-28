@@ -1,5 +1,8 @@
 import { vectorizerService } from "./vectorizer.service";
 import { resumeService } from "@modules/resume/resume.service";
+import { aiClientService } from "@modules/ai/aiClient.service";
+import { NotFoundError } from "@utils/AppError";
+import { logger } from "@utils/logger";
 
 interface RoleBenchmark {
   roleTitle: string;
@@ -43,7 +46,7 @@ const DOMAIN_CLUSTERS: Record<string, string[]> = {
 };
 
 const vectorCache = new Map<string, { timestamp: number; result: any }>();
-const CACHE_TTL_MS = 10 * 60 * 1000; // 10 minutes
+const CACHE_TTL_MS = 10 * 60 * 1000;
 
 export const recommendationService = {
   async predictRoleFit(userId: string) {
@@ -53,20 +56,27 @@ export const recommendationService = {
       return cached.result;
     }
 
-    let candidateText = "TypeScript Node.js React PostgreSQL REST API System Design Docker MongoDB Python";
-    let candidateSkills = ["TypeScript", "Node.js", "React", "PostgreSQL", "System Design", "Docker", "REST API"];
-
+    let resume = null;
     try {
-      const resume = await resumeService.getPrimaryResume(userId);
-      if (resume && resume.rawText) {
-        candidateText = resume.rawText + " " + (resume.parsedSections.skills || []).join(" ");
-        if (resume.parsedSections.skills && resume.parsedSections.skills.length > 0) {
-          candidateSkills = resume.parsedSections.skills;
-        }
+      resume = await resumeService.getPrimaryResume(userId);
+    } catch (err) {
+      if (!(err instanceof NotFoundError)) {
+        throw err;
       }
-    } catch {
-      // Graceful fallback when user has no primary resume yet
     }
+
+    if (!resume || !resume.rawText) {
+      return {
+        hasResume: false,
+        message: "Upload your resume to see personalized role fit predictions.",
+        candidateProfile: null,
+        matchResults: [],
+        clusters: [],
+      };
+    }
+
+    const candidateSkills: string[] = resume.parsedSections?.skills || [];
+    const candidateText = `${resume.rawText} ${candidateSkills.join(" ")}`.trim();
 
     const allVocab = Array.from(new Set(ROLE_BENCHMARKS.flatMap(r => r.skills)));
     const candidateVector = vectorizerService.computeTfIdfVector(candidateText, allVocab);
@@ -75,12 +85,12 @@ export const recommendationService = {
       const benchText = bench.skills.join(" ") + " " + bench.description;
       const benchVector = vectorizerService.computeTfIdfVector(benchText, allVocab);
       const similarityScore = vectorizerService.cosineSimilarity(candidateVector, benchVector);
-      const matchPercentage = Math.round(Math.min(98, Math.max(50, similarityScore * 100 + 45)));
+      const fitScore = Math.round(Math.min(100, Math.max(0, similarityScore * 100)));
 
       return {
         roleTitle: bench.roleTitle,
         companyTier: bench.companyTier,
-        fitScore: matchPercentage,
+        fitScore,
         matchingSkills: bench.skills.filter(s => candidateSkills.some(cs => cs.toLowerCase() === s.toLowerCase())),
         missingSkills: bench.skills.filter(s => !candidateSkills.some(cs => cs.toLowerCase() === s.toLowerCase())),
       };
@@ -89,21 +99,22 @@ export const recommendationService = {
     const clusters = Object.entries(DOMAIN_CLUSTERS).map(([domain, domainSkills]) => {
       const matched = candidateSkills.filter(cs => domainSkills.some(ds => ds.toLowerCase() === cs.toLowerCase()));
       const rawCoverage = (matched.length / Math.max(1, domainSkills.length)) * 100;
-      const coveragePercentage = Math.min(100, Math.round(Math.max(40, rawCoverage * 2.5)));
+      const coveragePercentage = Math.min(100, Math.round(rawCoverage));
       return {
         domain,
         coveragePercentage,
         matchedSkillsCount: matched.length,
         totalDomainSkills: domainSkills.length,
-        matchedSkills: matched.length > 0 ? matched : domainSkills.slice(0, 3),
+        matchedSkills: matched,
       };
     });
 
     const result = {
+      hasResume: true,
       candidateProfile: {
         primarySkillCount: candidateSkills.length,
-        topMatchedRole: matchResults[0]?.roleTitle || "Senior Full Stack Engineer",
-        topFitScore: matchResults[0]?.fitScore || 92,
+        topMatchedRole: matchResults[0]?.roleTitle ?? null,
+        topFitScore: matchResults[0]?.fitScore ?? 0,
       },
       matchResults,
       clusters,
@@ -113,15 +124,26 @@ export const recommendationService = {
     return result;
   },
 
-  getEvaluationMetrics() {
-    return {
-      modelName: "TF-IDF + Cosine Vector Matcher v2.4",
-      evaluationTimestamp: new Date().toISOString(),
-      crossValidationF1: 0.914,
-      precisionAtK: 0.942,
-      recallAtK: 0.915,
-      aucRoc: 0.968,
-      benchmarkDatasetSize: 50000,
-    };
+  async getEvaluationMetrics() {
+    try {
+      const evalReport = await aiClientService.runEvaluation(3);
+      if (!evalReport?.models_comparison?.hybrid_retrieval_production) {
+        throw new Error("AI service evaluation returned an unexpected payload.");
+      }
+      const hybrid = evalReport.models_comparison.hybrid_retrieval_production;
+      return {
+        modelName: "Dense Semantic + Skill Hybrid Ranker v2.0",
+        evaluationTimestamp: new Date().toISOString(),
+        precisionAtK: hybrid.precision_at_3,
+        recallAtK: hybrid.recall_at_3,
+        mrr: hybrid.mrr,
+        ndcgAtK: hybrid.ndcg_at_3,
+        benchmarkDatasetSize: evalReport.dataset_info.num_benchmark_queries,
+        modelsComparison: evalReport.models_comparison,
+      };
+    } catch (err) {
+      logger.error({ msg: "AI microservice evaluation call failed", err });
+      throw err;
+    }
   },
 };

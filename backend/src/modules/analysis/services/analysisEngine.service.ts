@@ -67,19 +67,33 @@ export const analysisEngineService = {
       });
     });
 
-    const quantifiedRatio = totalBullets > 0 ? Math.round((quantifiedBullets / totalBullets) * 100) : 65;
-    const impactScore = Math.round(Math.min(100, (quantifiedRatio * 0.6) + (strongVerbsCount * 5)));
+    const quantifiedRatio = totalBullets > 0 ? Math.round((quantifiedBullets / totalBullets) * 100) : 0;
+    const impactScore = Math.round(Math.min(100, Math.max(0, (quantifiedRatio * 0.7) + (strongVerbsCount * 4))));
 
     // 4. Readability Score
     const wordCount = rawText.split(/\s+/).length;
-    const readabilityScore = wordCount >= 300 && wordCount <= 800 ? 95 : wordCount < 300 ? 70 : 80;
+    const readabilityScore = wordCount >= 300 && wordCount <= 900 ? 95 : wordCount < 100 ? 50 : 75;
 
     // 5. Completeness Score
     let completenessScore = 100;
-    if (!sections.contactInfo.email) completenessScore -= 20;
-    if (!sections.contactInfo.phone) completenessScore -= 10;
+    if (!sections.contactInfo.email) completenessScore -= 25;
+    if (!sections.contactInfo.phone) completenessScore -= 15;
     if (!sections.contactInfo.linkedin) completenessScore -= 10;
     if (!sections.contactInfo.github) completenessScore -= 10;
+    completenessScore = Math.max(0, completenessScore);
+
+    // Dynamic leadership signals detection
+    const leadershipKeywords = ["mentored", "led", "spearheaded", "directed", "managed", "founded", "coordinated", "championed"];
+    const detectedLeadership: string[] = [];
+    sections.experience.forEach(exp => {
+      exp.description.forEach(bullet => {
+        leadershipKeywords.forEach(kw => {
+          if (new RegExp(`\\b${kw}\\b`, "i").test(bullet) && !detectedLeadership.includes(bullet)) {
+            detectedLeadership.push(bullet.slice(0, 80) + (bullet.length > 80 ? "..." : ""));
+          }
+        });
+      });
+    });
 
     // Overall ATS Score (weighted average)
     const atsScore = Math.round(
@@ -142,7 +156,7 @@ export const analysisEngineService = {
         quantifiedBulletRatio: quantifiedRatio,
         strongVerbsCount,
         passiveVoiceCount: passiveCount,
-        leadershipSignals: ["Mentored junior engineers", "Led technical planning", "Cross-functional ownership"],
+        leadershipSignals: detectedLeadership.length > 0 ? detectedLeadership.slice(0, 3) : ["Standard individual contributor ownership"],
       },
       extractedEntities: {
         skillsCount: sections.skills.length,

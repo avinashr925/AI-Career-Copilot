@@ -1,206 +1,243 @@
-# 🚀 Enterprise AI Career Copilot Platform
+# AI Career Copilot
 
-[![Build Status](https://img.shields.io/badge/build-passing-brightgreen.svg)](https://github.com/)
-[![Tests](https://img.shields.io/badge/tests-100%25%20passed-success.svg)](https://github.com/)
-[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
-[![Node.js](https://img.shields.io/badge/Node.js-v20.x-blue.svg)](https://nodejs.org/)
-[![Next.js](https://img.shields.io/badge/Next.js-14.x-black.svg)](https://nextjs.org/)
-[![FastAPI ML](https://img.shields.io/badge/ML-TF--IDF%20%2B%20Vector-green.svg)](docs/ML_PIPELINE.md)
+An LLM-powered job-matching and career intelligence platform. It ingests live job postings from public ATS boards, matches candidates using hybrid retrieval, cross-encoder reranking, and personalisation, answers questions about a candidate's resume with cited RAG, and provides a tool-using streaming agent with long-term memory—backed by a built-in evaluation suite.
 
-An enterprise-grade, production-hardened **AI Career Copilot Platform** delivering dynamic resume parsing, ATS scoring, RAG conversational intelligence with persistent memory, real-time GitHub repository impact analysis, interactive mock interview evaluation with STAR framework scoring, and target company skill gap matching.
-
----
-
-## 🌟 Key Platform Features
-
-- 📄 **Resume Intelligence & ATS Scoring**: Multi-version PDF resume parsing, section extraction, and weighted ATS scoring across keyword coverage, impact metrics quantification, formatting, and readability.
-- 🤖 **Production RAG AI Copilot**: Section-aware recursive chunking (400-char overlapping split), vector store indexing, hybrid similarity retrieval, persistent conversational memory, and inline source attribution.
-- 🎯 **Career Intelligence & Target Company Skill Gap**: Live computation of user readiness score, target company skill gap matrix (Google, Meta, OpenAI, Microsoft, Stripe), domain skill clustering, and personalized career roadmaps.
-- 🐙 **GitHub Profile & Code Security Analysis**: Live GitHub REST API profile sync, star metrics, language distribution breakdown, and automated security credential leak scanner.
-- 🎙️ **Interactive AI Mock Interviews**: Multi-category interview simulations (DSA, HLD, LLD, STAR Behavioral, Frontend, Backend, ML) with dynamic technical accuracy, communication clarity, and STAR scoring.
-- 📊 **Executive Telemetry Dashboard**: Real-time candidate analytics, radar competency charts, velocity progress over time, and salary benchmark insights.
-- 🛡️ **Production Hardening**: Database-backed audit logging, `/readiness` health checks, Helmet security headers, CORS, rate limiting, and graceful shutdown handling.
+![Next.js](https://img.shields.io/badge/Next.js-14-000000?logo=nextdotjs&logoColor=white)
+![TypeScript](https://img.shields.io/badge/TypeScript-5.5-3178C6?logo=typescript&logoColor=white)
+![Express](https://img.shields.io/badge/Express-4.19-000000?logo=express&logoColor=white)
+![FastAPI](https://img.shields.io/badge/FastAPI-0.115+-009688?logo=fastapi&logoColor=white)
+![PostgreSQL](https://img.shields.io/badge/PostgreSQL_16-pgvector-4169E1?logo=postgresql&logoColor=white)
+![MongoDB](https://img.shields.io/badge/MongoDB-7-47A248?logo=mongodb&logoColor=white)
+![Redis](https://img.shields.io/badge/Redis-7-DC382D?logo=redis&logoColor=white)
+![License](https://img.shields.io/badge/License-MIT-blue.svg)
 
 ---
 
-## 🛠️ Technology Stack
+## Table of Contents
 
-### Backend
-- **Core**: Node.js & TypeScript, Express.js
-- **Database**: MongoDB with Mongoose ODM
-- **Cache & Queue**: Redis & BullMQ
-- **Logging & Security**: Pino HTTP Logger, Helmet, CORS, Express Rate Limit, Zod Input Validation
-- **Authentication**: JWT (Access & Refresh Tokens), Bcrypt password hashing
-
-### Frontend
-- **Framework**: Next.js 14 (App Router)
-- **UI & Styling**: React 18, Vanilla CSS Design System, Tailwind CSS, Lucide Icons
-- **State & Data**: TanStack React Query v5, Zustand Store
-- **Data Visualization**: Recharts (Radar, Area, Bar charts)
+- [Screenshots](#screenshots)
+- [Core Capabilities](#core-capabilities)
+- [Architecture](#architecture)
+- [Quick Start](#quick-start)
+- [Environment Variables](#environment-variables)
+- [Evaluation Suite](#evaluation-suite)
+- [Testing & CI](#testing--ci)
+- [Repository Layout](#repository-layout)
+- [Documentation](#documentation)
+- [License](#license)
 
 ---
 
-## 📐 System Architecture
+## Screenshots
 
-```
-                                  +-----------------------------+
-                                  |   Next.js 14 Web Frontend   |
-                                  | (React 18, Tailwind, Query) |
-                                  +--------------+--------------+
-                                                 |
-                                                 | HTTPS / REST API
-                                                 v
-                                  +-----------------------------+
-                                  | Express.js Node/TS Backend  |
-                                  |  (Pino, Zod, Rate Limiter)  |
-                                  +------+---------------+------+
-                                         |               |
-                           +-------------+               +-------------+
-                           |                                           |
-                           v                                           v
-              +------------------------+                   +------------------------+
-              |   MongoDB Database     |                   |  Redis Vector/Queue    |
-              | (Users, Resumes, Logs) |                   | (Cache & BullMQ Jobs)  |
-              +------------------------+                   +------------------------+
-```
+| Landing Page | Core Capabilities & Live Preview | Workspace Sign-In |
+| :---: | :---: | :---: |
+| ![Landing Page](docs/screenshots/landing-hero.png) | ![Capabilities Preview](docs/screenshots/landing-capabilities.png) | ![Workspace Login](docs/screenshots/login.png) |
 
 ---
 
-## 📁 Repository Folder Structure
+## Core Capabilities
 
-```
-├── backend/
-│   ├── src/
-│   │   ├── config/              # Environment & DB connection setup
-│   │   ├── middleware/          # Auth, Rate limit, Validation, Error handler
-│   │   ├── modules/
-│   │   │   ├── admin/           # Admin user & telemetry endpoints
-│   │   │   ├── analysis/        # ATS scoring engine & report generation
-│   │   │   ├── analytics/       # Executive dashboard analytics
-│   │   │   ├── auth/            # JWT authentication & user accounts
-│   │   │   ├── career/          # Career intelligence & skill gap matrix
-│   │   │   ├── github/          # GitHub profile scanner & REST API integration
-│   │   │   ├── interview/       # Interactive mock interview AI
-│   │   │   ├── ml/              # TF-IDF vectorizer & role fit recommendation
-│   │   │   ├── notification/    # User notification system
-│   │   │   ├── profile/         # User onboarding profile & avatar storage
-│   │   │   ├── rag/             # Recursive chunking & vector search RAG
-│   │   │   ├── resume/          # Resume upload, parsing & comparison
-│   │   │   └── settings/        # User preference settings
-│   │   ├── utils/               # AppError, JWT helpers, Pino logger
-│   │   ├── app.ts               # Express application bootstrap
-│   │   └── server.ts            # Server entrypoint & graceful shutdown
-│   └── package.json
-├── frontend/
-│   ├── src/
-│   │   ├── app/                 # Next.js App Router pages
-│   │   ├── components/          # Navigation, Command Palette, Providers
-│   │   ├── lib/                 # API fetch wrapper
-│   │   └── store/               # Zustand global store
-│   └── package.json
-├── docs/                        # Complete technical documentation suite
-├── docker-compose.yml           # Docker stack (Mongo, Redis, Backend)
-├── LICENSE                      # MIT License
-└── README.md
+### 1. Multi-Source Job Ingestion (`ai-service/app/ingestion/`)
+- Adapters for **Greenhouse**, **Lever**, **Ashby**, **Remotive** (rate-limited with a 31 s minimum interval), and **Arbeitnow**, seeded with 150+ employers in `companies_seed.py`.
+- `content_hash` change detection so unchanged postings are not re-embedded.
+- `last_seen_at` tracking with automatic **stale** (`>24 h` unseen) and **closed** (`>72 h` unseen) lifecycle transitions.
+- Daily scheduled crawling via APScheduler (`app/worker.py`).
+
+### 2. Hybrid Search, Reranking & Personalisation (`ai-service/app/services/search_pipeline.py`)
+1. **Query understanding**: Structured LLM output with a rule-based fallback.
+2. **Hybrid retrieval**: `pgvector` HNSW dense search + PostgreSQL `ts_rank_cd` full-text search fused via Reciprocal Rank Fusion (top 100).
+3. **Reranking & scoring**: Cross-encoder rerank (`Xenova/ms-marco-MiniLM-L-6-v2`) combined with a 6-signal explainable ranker (weights `35 / 30 / 10 / 10 / 10 / 5`).
+4. **Personalisation & diversity**: Match feedback and long-term memory personalisation with Maximal Marginal Relevance (MMR) diversity.
+
+### 3. Streaming Tool-Using Agent with Memory (`ai-service/app/services/agent.py`)
+- **12 tools**: `search_jobs`, `get_job`, `rank_jobs_for_candidate`, `explain_match`, `skill_gap`, `compare_jobs`, `query_resume`, `save_job`, `update_application_status`, `draft_cover_note`, `set_preference`, `recall_memory`.
+- **Execution safeguards**: Bounded loop (iteration, tool-call, token, and wall-clock limits), duplicate-call detection, untrusted-data delimiters for job and resume text, explicit confirmation before state-changing tools, and `pgvector` long-term memory (`agent_memory`).
+- **SSE streaming**: Emits `token`, `tool_start`, `tool_end`, `citation`, `confirm_required`, `error`, and `done` events.
+- **Provider-agnostic `LLMClient`**: Supports **Gemini**, **OpenAI**, and **Anthropic** with native tool calling, Pydantic-validated structured outputs with repair-retry, and per-call token/cost/latency logging (`llm_calls`).
+
+### 4. Grounded Resume RAG (`ai-service/app/services/rag.py`)
+- Section-aware resume chunking and constrained synthesis with `[n]` inline citations.
+- Explicit `"Not found in your resume."` abstention path when evidence is missing.
+- Claim-level LLM-judge faithfulness verification, resume tailoring, and cover-note drafting.
+
+### 5. Evaluation Suite (`ai-service/evals/` & `/evals`)
+- Benchmarks for retrieval, RAG, and agent tasks.
+- LLM-judge calibration (Cohen's kappa), bootstrap confidence intervals, and an automated CI regression gate.
+
+### 6. Full-Stack Product Features (`backend/` & `frontend/`)
+- **Authentication & onboarding**: JWT access/refresh tokens, email verification, password reset, and Google OAuth.
+- **Career workspace**: Resume upload and parsing, job discovery, application tracker, career score and skill-gap views, GitHub analysis, mock-interview evaluation, notifications, settings, privacy page, admin view, and `/status` health page.
+
+---
+
+## Architecture
+
+```mermaid
+flowchart LR
+    Client["Next.js 14 Frontend (:3000)"]
+    Gateway["Express + TS Gateway (:4000)\nJWT Auth · Request IDs · Rate Limiting"]
+    AIService["FastAPI AI Service (:8000)\nBGE-small · Cross-Encoder · LLMClient · Agent"]
+    Worker["APScheduler Worker\nDaily ATS Crawl"]
+
+    Mongo[("MongoDB 7\nUsers · Resumes · Tracker")]
+    Redis[("Redis 7\nRate Limiting")]
+    PG[("PostgreSQL 16 + pgvector\nJobs · HNSW Chunks · Memory · Evals")]
+
+    Client -->|REST + SSE| Gateway
+    Gateway -->|Bearer INTERNAL_API_SECRET| AIService
+    Gateway --> Mongo
+    Gateway --> Redis
+    AIService -->|async SQLAlchemy 2.0| PG
+    Worker -->|async SQLAlchemy 2.0| PG
 ```
 
+**PostgreSQL tables** (`ai-service/app/db/models.py`, Alembic migrations in `ai-service/alembic/versions/`):
+`companies`, `jobs`, `job_chunks`, `skills`, `job_skills`, `candidates`, `resume_chunks`, `agent_sessions`, `agent_messages`, `agent_tool_calls`, `agent_memory`, `match_feedback`, `eval_datasets`, `eval_cases`, `eval_runs`, `eval_results`, `crawl_runs`, `llm_calls`.
+
+Index rationale and `EXPLAIN ANALYZE` query plans are documented in [`docs/DATABASE.md`](docs/DATABASE.md).
+
 ---
 
-## 🚀 Quick Start & Installation
+## Quick Start
 
 ### Prerequisites
-- Node.js v20.x or higher
-- MongoDB v7.x
-- Redis v7.x (Optional, Docker container provided)
 
-### 1. Clone Repository & Install Dependencies
+- **Docker Desktop** (running)
+- **Node.js** 18+
+- **Python** 3.11+
+- **LLM API key** from **Gemini**, **OpenAI**, or **Anthropic** *(search, ranking, and the tracker work without a key; chat, structured query understanding, claim-level RAG checks, and LLM-judge evals use one)*
+
+### Setup & Run
+
 ```bash
-git clone https://github.com/your-org/career-copilot.git
-cd career-copilot
+git clone <your-repo-url> && cd AI-Career-Copilot-main
 
-# Install Backend Dependencies
-cd backend && npm install
+# 1. Generate .env files and shared secrets
+make setup
 
-# Install Frontend Dependencies
-cd ../frontend && npm install
+# 2. Add your LLM key to ai-service/.env (GEMINI_API_KEY, OPENAI_API_KEY, or ANTHROPIC_API_KEY)
+
+# 3. Start infrastructure containers, run migrations, seed data, and launch all services
+make dev
+# Or run the full stack in Docker Compose:
+# make docker
+
+# 4. Run the self-check (env, Postgres + pgvector, migrations, Mongo, Redis, services, LLM call)
+make doctor
 ```
 
-### 2. Environment Configuration
-Create a `.env` file inside `/backend`:
-```env
-NODE_ENV=development
-PORT=4000
-MONGO_URI=mongodb://localhost:27017/career-copilot
-REDIS_URL=redis://localhost:6379
-JWT_ACCESS_SECRET=your_super_secret_access_key_min_32_characters
-JWT_REFRESH_SECRET=your_super_secret_refresh_key_min_32_characters
-CLIENT_URL=http://localhost:3000
+Run a one-off crawl to populate the jobs index (the worker also runs daily at `02:00 UTC`):
+
+```bash
+cd ai-service && python -m app.worker --once
 ```
 
-### 3. Run Development Servers
-```bash
-# Start Express Backend (Port 4000)
-cd backend && npm run dev
+Stop all local processes and containers:
 
-# Start Next.js Frontend (Port 3000)
-cd frontend && npm run dev
+```bash
+make stop
+```
+
+### Service Endpoints
+
+| Service | URL |
+| --- | --- |
+| **Frontend** | http://localhost:3000 |
+| **Gateway API** | http://localhost:4000/api/v1 |
+| **AI Service Docs (OpenAPI)** | http://localhost:8000/docs |
+
+---
+
+## Environment Variables
+
+`make setup` generates the required 32+ character secrets automatically.
+
+| Variable | Service | Purpose |
+| --- | --- | --- |
+| `INTERNAL_API_SECRET` | `backend`, `ai-service` | Shared bearer secret (min 32 chars). |
+| `JWT_ACCESS_SECRET`, `JWT_REFRESH_SECRET` | `backend` | Token signing secrets (min 32 chars each). |
+| `MONGO_URI`, `REDIS_URL` | `backend` | MongoDB and Redis connection strings. |
+| `DATABASE_URL` | `ai-service` | `postgresql+asyncpg://...` connection string with `pgvector` enabled. |
+| `LLM_PROVIDER` | `ai-service` | `auto`, `gemini`, `openai`, or `anthropic`. |
+| `GEMINI_API_KEY`, `OPENAI_API_KEY`, `ANTHROPIC_API_KEY` | `ai-service` | API key for LLM-powered features. |
+| `NEXT_PUBLIC_API_URL`, `BACKEND_URL` | `frontend` | API base path (default `/api/v1`, proxied to the gateway). |
+| `SMTP_*`, `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | `backend` | Optional email delivery and Google OAuth. |
+
+---
+
+## Evaluation Suite
+
+Run the evaluation runner locally or trigger the full suite from the `/evals` UI:
+
+```bash
+cd ai-service && python evals/runner.py
+```
+
+**Datasets** (`ai-service/evals/datasets/`):
+- **150** retrieval queries across **20** candidate profiles
+- **102** RAG cases across **2** resumes
+- **52** agent tasks (including prompt-injection and fabricated-job-ID adversarial cases)
+- **20** judge-calibration items (Cohen's kappa `0.76`, `90%` raw agreement)
+
+**Recorded Fast-Mode Benchmark** (`ai-service/data/benchmarks/latest_eval_suite.json`):
+
+| Retrieval Config | nDCG@10 | 95% CI | MRR |
+| --- | --- | --- | --- |
+| BM25 only | 0.7695 | `[0.690, 0.844]` | 0.747 |
+| Dense only | 0.9178 | `[0.847, 0.958]` | 0.928 |
+| Hybrid (RRF) | 0.9063 | `[0.836, 0.956]` | 0.911 |
+| Hybrid + rerank | 0.8495 | `[0.776, 0.920]` | 0.833 |
+| Hybrid + rerank + personalisation | 0.8277 | `[0.753, 0.900]` | 0.817 |
+
+---
+
+## Testing & CI
+
+| Suite | Command | Scope |
+| --- | --- | --- |
+| **AI Service** | `make test-ai` | 40 `pytest` cases across 15 files (auth, LLM client, ingestion, search, agent, RAG, evals, ranker, parser, taxonomy, vector store, interview) |
+| **Gateway** | `make test-backend` | 42 `jest` cases across 14 files |
+| **Frontend** | `cd frontend && npx tsc --noEmit && npm run lint && npm run build` | Type-check, lint, and Next.js production build (22 page routes) |
+| **End-to-End** | `cd frontend && npm run test:e2e` | 3 Playwright flows in `e2e/critical-flows.spec.ts` |
+| **Auth Flow** | `node scripts/test_auth_flow.mjs` | Signup, login, refresh, and protected endpoint verification |
+| **Index Verification** | `python scripts/verify_phase_b.py` | Index stats, idempotent re-crawl, stale/closed transitions, `EXPLAIN ANALYZE` |
+| **Load Test** | `locust -f ai-service/loadtest/locustfile.py` | Locust load test ([`docs/LOAD_TEST.md`](docs/LOAD_TEST.md)) |
+
+CI ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) runs `pytest`, the eval regression gate, backend type-check and Jest tests, and frontend type-check, lint, and build on pushes to `main` / `staging` and PRs to `main`.
+
+---
+
+## Repository Layout
+
+```text
+.
+├── ai-service/            # FastAPI service: ingestion, search, agent, RAG, evals, Alembic migrations
+│   ├── app/ingestion/     # ATS adapters, crawler, normaliser, company seed
+│   ├── app/services/      # llm_client, agent, agent_tools, search_pipeline, reranker, rag, memory
+│   └── evals/             # Datasets, runners, judge calibration
+├── backend/               # Express + TypeScript gateway: auth, profile, resume, tracker, analytics, admin
+├── frontend/              # Next.js 14 app (22 routes) and Playwright E2E specs
+├── scripts/               # setup_env.sh, doctor.py, auth-flow and index verification scripts
+├── docs/                  # Architecture, database, evals, deployment, and design documentation
+├── docker-compose.yml     # Full stack
+└── docker-compose.dev.yml # Exposes local database ports for development
 ```
 
 ---
 
-## 🐳 Docker Setup
+## Documentation
 
-Run the full platform stack with Docker Compose:
-
-```bash
-# Start MongoDB, Redis, and Backend services
-docker compose up -d
-
-# View real-time container logs
-docker compose logs -f backend
-```
+- [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) — System design and service boundaries
+- [`docs/DATABASE.md`](docs/DATABASE.md) — Schema, index rationale, and `EXPLAIN ANALYZE` plans
+- [`docs/AGENT_DESIGN.md`](docs/AGENT_DESIGN.md) — Tooling, memory, safety limits, and SSE protocol
+- [`docs/RETRIEVAL_AND_RANKING.md`](docs/RETRIEVAL_AND_RANKING.md) — Hybrid retrieval, RRF, reranking, and 6-signal scoring
+- [`docs/EVAL_LOG.md`](docs/EVAL_LOG.md) — Evaluation methodology and experiment history
+- [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md) — Deployment guide
+- [`docs/INTERVIEW_NOTES.md`](docs/INTERVIEW_NOTES.md) — Engineering design notes
 
 ---
 
-## 🧪 Testing Suite
-
-The platform includes full Jest unit, integration, and API test coverage across all 13 backend modules:
-
-```bash
-cd backend
-npm test
-```
-
-**Test Execution Results**:
-```
-Test Suites: 13 passed, 13 total
-Tests:       41 passed, 41 total
-Snapshots:   0 total
-Time:        14.778 s
-```
-
----
-
-## 📚 Technical Documentation Suite
-
-For detailed technical guides, explore the `docs/` folder:
-
-- 🏗️ [Architecture Documentation](docs/ARCHITECTURE.md)
-- 🔌 [API Documentation](docs/API_DOCUMENTATION.md)
-- 🗄️ [Database Schema Reference](docs/DATABASE_SCHEMA.md)
-- 🤖 [ML Pipeline Guide](docs/ML_PIPELINE.md)
-- 🧠 [RAG Platform Architecture](docs/RAG_PLATFORM.md)
-- 🚀 [Deployment Guide](docs/DEPLOYMENT_GUIDE.md)
-- 🐳 [Docker Guide](docs/DOCKER_GUIDE.md)
-- ⚙️ [Environment Setup Guide](docs/ENVIRONMENT_SETUP.md)
-- 👥 [Developer Contribution Guide](docs/DEVELOPER_CONTRIBUTION.md)
-- 📖 [Feature Guide](docs/FEATURE_GUIDE.md)
-- 🖼️ [Screenshots & Visual Demos](docs/SCREENSHOTS.md)
-- 🙏 [Acknowledgements](docs/ACKNOWLEDGEMENTS.md)
-- 🔧 [Troubleshooting Guide](docs/TROUBLESHOOTING.md)
-
----
-
-## 📄 License
+## License
 
 This project is licensed under the [MIT License](LICENSE).

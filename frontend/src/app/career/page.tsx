@@ -1,191 +1,321 @@
 "use client";
 
+import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
+import Link from "next/link";
 import { apiFetch } from "@/lib/api";
 import {
   Compass,
   Building2,
-  DollarSign,
-  Sparkles,
-  Cpu,
-  Layers,
+  CheckCircle2,
+  AlertCircle,
+  Clock,
+  Target,
+  BookOpen,
+  Upload,
 } from "lucide-react";
 
+interface TargetCompany {
+  company: string;
+  matchPercentage: number;
+  missingSkills: string[];
+  matchedSkills?: string[];
+}
+
+interface DomainCluster {
+  domain: string;
+  coveragePercentage: number;
+  matchedSkillsCount: number;
+  totalDomainSkills: number;
+  matchedSkills: string[];
+}
+
+interface RoadmapPhase {
+  step: number;
+  title: string;
+  timeline: string;
+  status: string;
+  deliverable: string;
+}
+
 export default function CareerPage() {
-  const { data: scoreData } = useQuery({
+  const [selectedRole, setSelectedRole] = useState("Backend Infrastructure Engineer");
+
+  const { data: scoreData, isLoading: scoreLoading, error: scoreError } = useQuery({
     queryKey: ["career-score"],
     queryFn: () => apiFetch<any>("/career/score"),
   });
 
-  const { data: matrixData } = useQuery({
+  const { data: matrixData, isLoading: matrixLoading } = useQuery({
     queryKey: ["skill-gap"],
     queryFn: () => apiFetch<any>("/career/skill-gap"),
   });
 
-  const { data: mlFitData } = useQuery({
+  const { data: mlFitData, isLoading: mlLoading } = useQuery({
     queryKey: ["ml-predict-fit"],
     queryFn: () => apiFetch<any>("/ml/predict-fit"),
   });
 
-  const { data: roadmapData } = useQuery({
+  const { data: roadmapData, isLoading: roadmapLoading } = useQuery({
     queryKey: ["roadmap"],
     queryFn: () => apiFetch<any>("/career/roadmap"),
   });
 
-  const { data: salaryData } = useQuery({
-    queryKey: ["salary-insights"],
-    queryFn: () => apiFetch<any>("/career/salary-insights"),
-  });
+  const score = scoreData?.data;
+  const companies: TargetCompany[] = matrixData?.data?.targetCompanies ?? [];
+  const clusters: DomainCluster[] = mlFitData?.data?.clusters ?? [];
+  const hasResume: boolean = mlFitData?.data?.hasResume ?? true;
+  const roadmapPhases: RoadmapPhase[] = roadmapData?.data?.phases ?? [];
 
-  const score = scoreData?.data || { overallCareerScore: 92, percentileVsPeers: 88 };
-  const companies = matrixData?.data?.targetCompanies || [
-    { company: "OpenAI", matchPercentage: 92, missingSkills: ["PyTorch", "LLMs"] },
-    { company: "Microsoft", matchPercentage: 95, missingSkills: ["C#", "Azure"] },
-    { company: "Google", matchPercentage: 88, missingSkills: ["Go", "C++", "gRPC"] },
-    { company: "Stripe", matchPercentage: 94, missingSkills: ["Ruby"] },
-  ];
-  const clusters = mlFitData?.data?.clusters || [
-    { domain: "Backend & Systems", coveragePercentage: 90, matchedSkills: ["Node.js", "Express", "TypeScript", "PostgreSQL"] },
-    { domain: "Frontend Architecture", coveragePercentage: 85, matchedSkills: ["React", "Next.js", "TypeScript", "Tailwind CSS"] },
-    { domain: "DevOps & Infrastructure", coveragePercentage: 78, matchedSkills: ["Docker", "Kubernetes", "AWS"] },
-    { domain: "AI & ML Engineering", coveragePercentage: 82, matchedSkills: ["Python", "FastAPI", "RAG", "FAISS"] },
-  ];
-
-  const phases = roadmapData?.data?.phases || [
-    { step: 1, title: "ATS Resume Optimization", timeline: "Weeks 1 - 2", status: "completed" },
-    { step: 2, title: "System Design Mastery", timeline: "Weeks 3 - 5", status: "in_progress" },
-    { step: 3, title: "GitHub Code Polish", timeline: "Weeks 6 - 7", status: "upcoming" },
-    { step: 4, title: "Mock Interview Simulation", timeline: "Weeks 8 - 9", status: "upcoming" },
-  ];
-  const salary = salaryData?.data?.bands || {
-    midLevel: { median: 195000 },
-    seniorLevel: { median: 275000 },
-    staffLevel: { median: 420000 },
-  };
+  if (scoreError) {
+    return (
+      <div className="max-w-4xl mx-auto p-8 rounded-2xl glass-card border border-rose-200 dark:border-rose-900/50 text-center space-y-3">
+        <AlertCircle className="w-8 h-8 text-rose-500 mx-auto" />
+        <h2 className="text-lg font-bold text-slate-900 dark:text-white">Unable to load career intelligence</h2>
+        <p className="text-xs text-slate-500 dark:text-gray-400">
+          {(scoreError as Error).message || "Please try refreshing the page."}
+        </p>
+      </div>
+    );
+  }
 
   return (
-    <div className="space-y-8 animate-in fade-in duration-300">
-      <div>
-        <h1 className="text-2xl font-bold text-white flex items-center gap-2">
-          Career Intelligence Platform
-          <Compass className="w-5 h-5 text-indigo-400" />
-        </h1>
-        <p className="text-sm text-gray-400">Target company skill gap matrix, ML skill clustering, roadmap progression, and market compensation</p>
-      </div>
-
-      {/* Top Banner */}
-      <div className="p-6 rounded-2xl glass-card border border-indigo-500/30 flex flex-col sm:flex-row items-center justify-between gap-6">
+    <div className="space-y-8 max-w-7xl mx-auto animate-in fade-in duration-300">
+      {/* Header */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-slate-200 dark:border-surface-border pb-6">
         <div>
-          <span className="text-xs font-semibold text-indigo-400 uppercase tracking-wider">Candidate Readiness Rating</span>
-          <h2 className="text-3xl font-extrabold text-white mt-1">Overall Career Score: {score.overallCareerScore}%</h2>
-          <p className="text-xs text-gray-400 mt-1">Outperforming {score.percentileVsPeers}% of peers in your domain level.</p>
+          <h1 className="text-2xl font-bold tracking-tight text-slate-900 dark:text-white flex items-center gap-2">
+            Skill Gap Matrix & Roadmap
+            <Compass className="w-5 h-5 text-indigo-500" />
+          </h1>
+          <p className="text-sm text-slate-500 dark:text-gray-400 mt-1">
+            Compare your parsed resume skills against target roles and track your preparation roadmap
+          </p>
         </div>
-        <div className="px-4 py-2 rounded-xl bg-indigo-600/20 border border-indigo-500/30 text-indigo-300 font-bold text-sm flex items-center gap-2">
-          <Sparkles className="w-4 h-4 text-indigo-400" /> Top Tier Match Verified
-        </div>
-      </div>
 
-      {/* ML Skill Domain Clusters Section */}
-      <div className="space-y-4">
-        <h2 className="text-lg font-bold text-white flex items-center gap-2">
-          <Cpu className="w-5 h-5 text-indigo-400" />
-          ML Technical Skill Domain Clusters
-        </h2>
-
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-          {clusters.map((c: any) => (
-            <div key={c.domain} className="p-5 rounded-2xl glass-card space-y-3">
-              <span className="text-xs font-semibold text-gray-400">{c.domain}</span>
-              <p className="text-2xl font-extrabold text-indigo-400">{c.coveragePercentage}% Match</p>
-              <div className="flex flex-wrap gap-1">
-                {c.matchedSkills.slice(0, 4).map((s: string) => (
-                  <span key={s} className="px-2 py-0.5 rounded bg-gray-900 text-[10px] text-gray-300 border border-gray-800">
-                    {s}
-                  </span>
-                ))}
-              </div>
-            </div>
-          ))}
+        <div className="flex items-center gap-2 text-xs">
+          <span className="text-slate-500 dark:text-gray-400 font-medium">Target Role:</span>
+          <select
+            value={selectedRole}
+            onChange={(e) => setSelectedRole(e.target.value)}
+            className="py-1.5 px-3 rounded-xl bg-slate-100 dark:bg-gray-900 border border-slate-200 dark:border-gray-800 text-xs font-semibold text-slate-900 dark:text-white focus:outline-none"
+          >
+            <option value="Backend Infrastructure Engineer">Backend Infrastructure Engineer</option>
+            <option value="Distributed Systems Engineer">Distributed Systems Engineer</option>
+            <option value="Machine Learning Engineer">Machine Learning Engineer</option>
+            <option value="Full-Stack Architect">Full-Stack Architect</option>
+          </select>
         </div>
       </div>
 
-      {/* Company Skill Gap Matrix */}
-      <div className="space-y-4">
-        <h2 className="text-lg font-bold text-white flex items-center gap-2">
-          <Building2 className="w-5 h-5 text-indigo-400" />
-          Tier-1 Company Skill Gap Matrix
-        </h2>
-
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
-          {companies.map((comp: any) => (
-            <div key={comp.company} className="p-6 rounded-2xl glass-card space-y-4 hover:border-gray-700 transition-all">
-              <div className="flex items-center justify-between">
-                <h3 className="font-bold text-base text-white">{comp.company}</h3>
-                <span className="px-2.5 py-1 rounded-full bg-emerald-500/10 text-emerald-400 text-xs font-bold border border-emerald-500/20">
-                  {comp.matchPercentage}% Skill Match
-                </span>
-              </div>
-
-              <div>
-                <p className="text-xs text-gray-400 font-medium mb-1.5">Missing Recommended Skills:</p>
-                <div className="flex flex-wrap gap-1.5">
-                  {comp.missingSkills.map((sk: string) => (
-                    <span key={sk} className="px-2 py-0.5 rounded-md bg-rose-950/60 text-rose-300 text-xs border border-rose-800">
-                      + {sk}
-                    </span>
-                  ))}
-                </div>
-              </div>
-            </div>
-          ))}
-        </div>
-      </div>
-
-      {/* Roadmap Timeline & Salary Insights Grid */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-        {/* Roadmap Timeline */}
-        <div className="p-6 rounded-2xl glass-card space-y-4">
-          <h3 className="font-bold text-base text-white">Personalized Action Roadmap</h3>
-          <div className="space-y-4">
-            {phases.map((p: any) => (
-              <div key={p.step} className="flex items-start gap-4">
-                <div className={`w-8 h-8 rounded-xl flex items-center justify-center text-xs font-bold shrink-0 ${
-                  p.status === "completed" ? "bg-emerald-500/20 text-emerald-400 border border-emerald-500/30" : "bg-indigo-600/20 text-indigo-400 border border-indigo-500/30"
-                }`}>
-                  {p.step}
-                </div>
-                <div>
-                  <div className="flex items-center gap-2">
-                    <h4 className="font-bold text-sm text-white">{p.title}</h4>
-                    <span className="text-[10px] text-gray-400">({p.timeline})</span>
-                  </div>
-                  <p className="text-xs text-gray-400 mt-0.5">{p.deliverable || "Achieve target competency milestones."}</p>
-                </div>
-              </div>
-            ))}
+      {/* Empty state if no resume uploaded */}
+      {!mlLoading && !hasResume && (
+        <div className="p-6 rounded-2xl glass-card border border-amber-200 dark:border-amber-900/50 bg-amber-50/40 dark:bg-amber-950/20 flex flex-col sm:flex-row items-center justify-between gap-4">
+          <div className="space-y-1">
+            <h2 className="text-base font-bold text-slate-900 dark:text-white">Upload your resume to unlock personalized skill analysis</h2>
+            <p className="text-xs text-slate-600 dark:text-gray-400">
+              Your domain coverage and role fit scores are computed directly from your primary resume.
+            </p>
           </div>
+          <Link
+            href="/resumes"
+            className="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold flex items-center gap-1.5 shrink-0"
+          >
+            <Upload className="w-3.5 h-3.5" /> Upload Resume
+          </Link>
         </div>
+      )}
 
-        {/* Salary Insights */}
-        <div className="p-6 rounded-2xl glass-card space-y-4">
-          <h3 className="font-bold text-base text-white flex items-center gap-2">
-            <DollarSign className="w-5 h-5 text-emerald-400" />
-            Market Compensation Bands (USD)
+      {/* Top Banner: Readiness Rating */}
+      <div className="p-6 rounded-2xl glass-card border border-indigo-200 dark:border-indigo-900/50 bg-gradient-to-r from-indigo-50/50 via-white to-slate-50 dark:from-indigo-950/20 dark:via-surface-card dark:to-gray-900 flex flex-col sm:flex-row sm:items-center justify-between gap-6 shadow-sm">
+        {scoreLoading ? (
+          <div className="h-14 w-64 bg-slate-200 dark:bg-gray-800 rounded-xl animate-pulse" />
+        ) : score ? (
+          <>
+            <div className="space-y-1">
+              <span className="text-xs font-semibold text-indigo-600 dark:text-indigo-400 uppercase tracking-wider">
+                Placement Readiness Rating
+              </span>
+              <h2 className="text-2xl font-extrabold text-slate-900 dark:text-white">
+                Overall Domain Match: {score.overallCareerScore}%
+              </h2>
+              <p className="text-xs text-slate-600 dark:text-gray-400">
+                Targeting {score.targetRole || selectedRole} • {score.percentileVsPeers}th percentile readiness score.
+              </p>
+            </div>
+            <div className="flex items-center gap-2">
+              <span className="px-3.5 py-1.5 rounded-full bg-emerald-50 dark:bg-emerald-950/60 border border-emerald-200 dark:border-emerald-800 text-emerald-700 dark:text-emerald-300 text-xs font-bold flex items-center gap-1.5">
+                <CheckCircle2 className="w-3.5 h-3.5" /> Computed from Profile
+              </span>
+            </div>
+          </>
+        ) : (
+          <p className="text-xs text-slate-500 dark:text-gray-400">No career score data available yet.</p>
+        )}
+      </div>
+
+      {/* Domain Skill Coverage Breakdown */}
+      <div className="space-y-4">
+        <div className="flex items-center justify-between">
+          <h3 className="text-base font-bold text-slate-900 dark:text-white flex items-center gap-2">
+            <Target className="w-4 h-4 text-indigo-500" />
+            Domain Skill Coverage ({clusters.length} Domains)
           </h3>
-          <div className="space-y-3 text-xs">
-            <div className="p-4 rounded-xl bg-gray-900/60 border border-gray-800 flex items-center justify-between">
-              <span className="text-gray-300 font-medium">Mid-Level Software Engineer</span>
-              <span className="font-bold text-emerald-400 text-sm">${salary.midLevel?.median?.toLocaleString() || "195,000"} / yr</span>
+        </div>
+
+        <div className="rounded-2xl glass-card border border-slate-200 dark:border-surface-border overflow-hidden shadow-sm">
+          {mlLoading ? (
+            <div className="p-8 text-center text-xs text-slate-500 dark:text-gray-400">Loading domain coverage...</div>
+          ) : clusters.length === 0 ? (
+            <div className="p-8 text-center text-xs text-slate-500 dark:text-gray-400">
+              No skill clusters available. Upload a resume with parsed skills to view domain coverage.
             </div>
-            <div className="p-4 rounded-xl bg-gray-900/60 border border-gray-800 flex items-center justify-between">
-              <span className="text-gray-300 font-medium">Senior Software Engineer</span>
-              <span className="font-bold text-emerald-400 text-sm">${salary.seniorLevel?.median?.toLocaleString() || "275,000"} / yr</span>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-xs">
+                <thead className="bg-slate-50 dark:bg-gray-900/80 border-b border-slate-200 dark:border-gray-800 text-slate-500 dark:text-gray-400 font-semibold uppercase tracking-wider text-[10px]">
+                  <tr>
+                    <th className="py-3 px-4">Domain</th>
+                    <th className="py-3 px-4">Matched Skills</th>
+                    <th className="py-3 px-4">Coverage</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 dark:divide-gray-800/60">
+                  {clusters.map((cluster) => (
+                    <tr key={cluster.domain} className="hover:bg-slate-50/50 dark:hover:bg-gray-800/30 transition-colors">
+                      <td className="py-3 px-4 font-bold text-slate-900 dark:text-white">{cluster.domain}</td>
+                      <td className="py-3 px-4 text-slate-600 dark:text-gray-400">
+                        {cluster.matchedSkills.length > 0 ? cluster.matchedSkills.join(", ") : "None matched yet"}
+                      </td>
+                      <td className="py-3 px-4">
+                        <div className="flex items-center gap-2">
+                          <div className="w-24 h-1.5 bg-slate-100 dark:bg-gray-800 rounded-full overflow-hidden">
+                            <div
+                              className={`h-full rounded-full ${
+                                cluster.coveragePercentage >= 70
+                                  ? "bg-emerald-500"
+                                  : cluster.coveragePercentage >= 40
+                                  ? "bg-amber-500"
+                                  : "bg-rose-500"
+                              }`}
+                              style={{ width: `${cluster.coveragePercentage}%` }}
+                            />
+                          </div>
+                          <span className="font-bold text-slate-700 dark:text-gray-300">
+                            {cluster.coveragePercentage}% ({cluster.matchedSkillsCount}/{cluster.totalDomainSkills})
+                          </span>
+                        </div>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
             </div>
-            <div className="p-4 rounded-xl bg-gray-900/60 border border-gray-800 flex items-center justify-between">
-              <span className="text-gray-300 font-medium">Staff Software Engineer</span>
-              <span className="font-bold text-emerald-400 text-sm">${salary.staffLevel?.median?.toLocaleString() || "420,000"} / yr</span>
-            </div>
+          )}
+        </div>
+      </div>
+
+      {/* Split Section: Target Company Match Matrix + Learning Roadmap */}
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+        <div className="p-6 rounded-2xl glass-card border border-slate-200 dark:border-surface-border space-y-4">
+          <div className="flex items-center justify-between">
+            <h3 className="font-bold text-base text-slate-900 dark:text-white flex items-center gap-2">
+              <Building2 className="w-4 h-4 text-indigo-500" />
+              Target Company Skill Match
+            </h3>
           </div>
+
+          {matrixLoading ? (
+            <div className="p-6 text-center text-xs text-slate-500 dark:text-gray-400">Loading target companies...</div>
+          ) : companies.length === 0 ? (
+            <div className="p-6 text-center text-xs text-slate-500 dark:text-gray-400">
+              No target companies configured yet.
+            </div>
+          ) : (
+            <div className="space-y-3">
+              {companies.map((comp) => (
+                <div
+                  key={comp.company}
+                  className="p-4 rounded-xl border border-slate-200 dark:border-gray-800 bg-slate-50 dark:bg-gray-900/40 space-y-2"
+                >
+                  <div className="flex items-center justify-between">
+                    <span className="font-bold text-slate-900 dark:text-white">{comp.company}</span>
+                    <span className="px-2 py-0.5 rounded-full bg-emerald-50 dark:bg-emerald-950/60 border border-emerald-200 dark:border-emerald-800 text-emerald-700 dark:text-emerald-300 text-xs font-bold">
+                      {comp.matchPercentage}% Alignment
+                    </span>
+                  </div>
+                  <div>
+                    <span className="text-[11px] text-slate-500 dark:text-gray-400">Missing Recommended Skills:</span>
+                    <div className="flex flex-wrap gap-1 mt-1">
+                      {comp.missingSkills.length > 0 ? (
+                        comp.missingSkills.map((sk) => (
+                          <span
+                            key={sk}
+                            className="px-2 py-0.5 rounded bg-rose-50 dark:bg-rose-950/60 border border-rose-200 dark:border-rose-800 text-rose-700 dark:text-rose-300 text-[10px] font-medium"
+                          >
+                            + {sk}
+                          </span>
+                        ))
+                      ) : (
+                        <span className="text-[11px] text-emerald-600 dark:text-emerald-400">All listed skills matched</span>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+
+        <div className="p-6 rounded-2xl glass-card border border-slate-200 dark:border-surface-border space-y-4">
+          <div className="flex items-center justify-between">
+            <h3 className="font-bold text-base text-slate-900 dark:text-white flex items-center gap-2">
+              <BookOpen className="w-4 h-4 text-indigo-500" />
+              Actionable Learning Roadmap
+            </h3>
+            <span className="text-xs text-indigo-600 dark:text-indigo-400 font-semibold">
+              {roadmapPhases.length} Phases
+            </span>
+          </div>
+
+          {roadmapLoading ? (
+            <div className="p-6 text-center text-xs text-slate-500 dark:text-gray-400">Loading roadmap...</div>
+          ) : roadmapPhases.length === 0 ? (
+            <div className="p-6 text-center text-xs text-slate-500 dark:text-gray-400">No roadmap phases available.</div>
+          ) : (
+            <div className="space-y-3">
+              {roadmapPhases.map((phase) => (
+                <div
+                  key={phase.step}
+                  className="p-4 rounded-xl border border-slate-200 dark:border-gray-800 bg-slate-50 dark:bg-gray-900/40 space-y-1.5"
+                >
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-bold text-slate-900 dark:text-white">
+                      {phase.step}. {phase.title}
+                    </span>
+                    <span
+                      className={`px-2 py-0.5 rounded-full text-[10px] font-semibold flex items-center gap-1 ${
+                        phase.status === "completed"
+                          ? "bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800"
+                          : phase.status === "in_progress"
+                          ? "bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800"
+                          : "bg-slate-100 dark:bg-gray-800 text-slate-500 dark:text-gray-400"
+                      }`}
+                    >
+                      {phase.status === "completed" ? (
+                        <CheckCircle2 className="w-3 h-3" />
+                      ) : phase.status === "in_progress" ? (
+                        <Clock className="w-3 h-3" />
+                      ) : null}
+                      {phase.status === "completed" ? "Completed" : phase.status === "in_progress" ? "In Progress" : "Upcoming"}
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-slate-600 dark:text-gray-400 leading-relaxed">{phase.deliverable}</p>
+                  <div className="text-[10px] text-slate-400 dark:text-gray-500 pt-0.5">{phase.timeline}</div>
+                </div>
+              ))}
+            </div>
+          )}
         </div>
       </div>
     </div>

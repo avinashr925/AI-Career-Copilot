@@ -8,7 +8,7 @@ export const mlController = {
   },
 
   async getMetrics(_req: Request, res: Response) {
-    const metrics = recommendationService.getEvaluationMetrics();
+    const metrics = await recommendationService.getEvaluationMetrics();
     res.status(200).json({ success: true, data: { metrics } });
   },
 };

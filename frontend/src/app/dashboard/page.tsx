@@ -2,157 +2,401 @@
 
 import { useQuery } from "@tanstack/react-query";
 import { apiFetch } from "@/lib/api";
+import { useStore } from "@/store/useStore";
+import Link from "next/link";
 import {
   FileText,
   LineChart,
   Bot,
   Compass,
-  Github,
+  Briefcase,
   Award,
   TrendingUp,
   Target,
   Sparkles,
-  ArrowUpRight,
+  ArrowRight,
+  UploadCloud,
+  CheckCircle2,
+  Clock,
+  Layers,
+  Building2,
+  AlertCircle,
+  ExternalLink,
 } from "lucide-react";
-import {
-  Radar,
-  RadarChart,
-  PolarGrid,
-  PolarAngleAxis,
-  ResponsiveContainer,
-  AreaChart,
-  Area,
-  XAxis,
-  YAxis,
-  Tooltip,
-} from "recharts";
 
 export default function DashboardPage() {
-  const { data, isLoading } = useQuery({
-    queryKey: ["analytics-overview"],
-    queryFn: () => apiFetch<any>("/analytics/overview"),
+  const { user } = useStore();
+
+  // 1. Fetch Primary Resume
+  const { data: primaryData, isLoading: resumeLoading } = useQuery({
+    queryKey: ["primary-resume"],
+    queryFn: () => apiFetch<any>("/resumes/primary"),
   });
+  const primaryResume = primaryData?.data?.resume;
 
-  const overview = data?.data || {
-    scores: {
-      resumeScore: 85,
-      atsScore: 88,
-      careerScore: 92,
-      githubScore: 89,
-      learningProgress: 90,
-      interviewReadiness: 86,
-    },
-    skillsRadar: [
-      { subject: "System Design", score: 92 },
-      { subject: "Frontend Dev", score: 88 },
-      { subject: "Backend Dev", score: 95 },
-      { subject: "Database Arch", score: 90 },
-      { subject: "DevOps & CI/CD", score: 82 },
-      { subject: "AI / ML Pipelines", score: 86 },
-    ],
-    progressTimeline: [
-      { date: "Week 1", atsScore: 65, careerScore: 68 },
-      { date: "Week 2", atsScore: 74, careerScore: 75 },
-      { date: "Week 3", atsScore: 82, careerScore: 81 },
-      { date: "Week 4", atsScore: 88, careerScore: 92 },
-    ],
-  };
+  // 2. Fetch Top Job Recommendations
+  const { data: recsData, isLoading: recsLoading } = useQuery({
+    queryKey: ["dashboard-recommendations"],
+    queryFn: () => apiFetch<any>("/jobs/discovery/recommend?limit=3"),
+  });
+  const recommendations = recsData?.data?.recommendations || [];
 
-  const cards = [
-    { title: "Career Score", value: `${overview.scores.careerScore}%`, icon: Compass, change: "+5% this week", color: "from-indigo-500 to-purple-600" },
-    { title: "ATS Resume Score", value: `${overview.scores.atsScore}/100`, icon: LineChart, change: "Optimized for FAISS/ATS", color: "from-emerald-500 to-teal-600" },
-    { title: "GitHub Impact", value: `${overview.scores.githubScore}%`, icon: Github, change: "Top 10% Open Source", color: "from-blue-500 to-cyan-600" },
-    { title: "Interview Readiness", value: `${overview.scores.interviewReadiness}%`, icon: Award, change: "STAR Method Prepped", color: "from-amber-500 to-orange-600" },
-  ];
+  // 3. Fetch Tracked Applications
+  const { data: appsData, isLoading: appsLoading } = useQuery({
+    queryKey: ["dashboard-applications"],
+    queryFn: () => apiFetch<any>("/jobs"),
+  });
+  const applications = appsData?.data?.jobs || [];
+
+  // 4. Fetch Skill Gap Matrix
+  const { data: skillGapData } = useQuery({
+    queryKey: ["dashboard-skill-gap"],
+    queryFn: () => apiFetch<any>("/career/skill-gap"),
+  });
+  const skillGap = skillGapData?.data;
+
+  // Calculate real profile completion percentage
+  const onboarding = user?.onboarding;
+  let completedFields = 0;
+  const totalFields = 7;
+  if (user?.name) completedFields++;
+  if (onboarding?.targetRole) completedFields++;
+  if (onboarding?.skills && onboarding.skills.length > 0) completedFields++;
+  if (onboarding?.college || onboarding?.degree) completedFields++;
+  if (onboarding?.experienceLevel) completedFields++;
+  if (primaryResume) completedFields++;
+  if (applications.length > 0) completedFields++;
+  const profileCompletion = Math.round((completedFields / totalFields) * 100);
+
+  // Group applications by status
+  const appliedCount = applications.filter((a: any) => a.status === "applied").length;
+  const interviewCount = applications.filter((a: any) => a.status === "interview").length;
+  const offerCount = applications.filter((a: any) => a.status === "offer").length;
+  const wishlistCount = applications.filter((a: any) => a.status === "wishlist").length;
+
+  // Personalized Greeting
+  const firstName = user?.name ? user.name.split(" ")[0] : "Candidate";
+  const hour = new Date().getHours();
+  const greeting = hour < 12 ? "Good morning" : hour < 18 ? "Good afternoon" : "Good evening";
 
   return (
-    <div className="space-y-8 animate-in fade-in duration-300">
-      {/* Page Header */}
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
+    <div className="space-y-8 animate-in fade-in duration-300 max-w-7xl mx-auto">
+      {/* Executive Command Header */}
+      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 border-b border-slate-200 dark:border-surface-border pb-6">
         <div>
-          <h1 className="text-2xl font-bold text-white flex items-center gap-2">
-            Executive Analytics Dashboard
-            <Sparkles className="w-5 h-5 text-indigo-400" />
-          </h1>
-          <p className="text-sm text-gray-400">Real-time candidate telemetry across all intelligence modules</p>
+          <div className="flex items-center gap-2">
+            <h1 className="text-2xl font-bold tracking-tight text-slate-900 dark:text-white">
+              {greeting}, {firstName}
+            </h1>
+            <Sparkles className="w-5 h-5 text-indigo-500" />
+          </div>
+          <p className="text-sm text-slate-500 dark:text-gray-400 mt-1">
+            Welcome to your executive career intelligence workspace. Here is your placement readiness overview.
+          </p>
         </div>
-        <div className="flex items-center gap-3">
-          <span className="px-3 py-1.5 rounded-xl bg-emerald-500/10 border border-emerald-500/20 text-emerald-400 text-xs font-semibold flex items-center gap-1.5">
-            <span className="w-2 h-2 rounded-full bg-emerald-400 animate-ping" />
-            Interview Ready: Staff Level Target
-          </span>
+
+        {/* Quick Action Shortcuts */}
+        <div className="flex flex-wrap items-center gap-2">
+          <Link
+            href="/resumes"
+            className="px-3.5 py-2 rounded-xl bg-slate-100 dark:bg-gray-900 border border-slate-200 dark:border-gray-800 text-xs font-semibold text-slate-700 dark:text-gray-300 hover:text-slate-900 dark:hover:text-white hover:border-slate-300 dark:hover:border-gray-700 transition-all flex items-center gap-1.5 shadow-sm"
+          >
+            <UploadCloud className="w-3.5 h-3.5 text-indigo-500" /> Upload Resume
+          </Link>
+          <Link
+            href="/jobs"
+            className="px-3.5 py-2 rounded-xl bg-slate-100 dark:bg-gray-900 border border-slate-200 dark:border-gray-800 text-xs font-semibold text-slate-700 dark:text-gray-300 hover:text-slate-900 dark:hover:text-white hover:border-slate-300 dark:hover:border-gray-700 transition-all flex items-center gap-1.5 shadow-sm"
+          >
+            <Briefcase className="w-3.5 h-3.5 text-indigo-500" /> Discover Jobs
+          </Link>
+          <Link
+            href="/copilot"
+            className="px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold shadow-md shadow-indigo-600/25 transition-all flex items-center gap-1.5"
+          >
+            <Bot className="w-3.5 h-3.5" /> Ask AI Copilot
+          </Link>
         </div>
       </div>
 
-      {/* Top 4 Score Metric Cards */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
-        {cards.map((card) => {
-          const Icon = card.icon;
-          return (
-            <div key={card.title} className="p-6 rounded-2xl glass-card relative overflow-hidden group hover:border-gray-700 transition-all">
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-semibold text-gray-400">{card.title}</span>
-                <div className={`w-9 h-9 rounded-xl bg-gradient-to-tr ${card.color} flex items-center justify-center shadow-lg opacity-80 group-hover:opacity-100 transition-opacity`}>
-                  <Icon className="w-4 h-4 text-white" />
+      {/* Top 4 Telemetry Metrics Cards */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+        {/* Profile Completion */}
+        <div className="p-5 rounded-2xl glass-card space-y-3">
+          <div className="flex items-center justify-between">
+            <span className="text-xs font-medium text-slate-500 dark:text-gray-400">Profile Readiness</span>
+            <div className="w-8 h-8 rounded-lg bg-indigo-50 dark:bg-indigo-950/60 border border-indigo-200 dark:border-indigo-800 flex items-center justify-center text-indigo-600 dark:text-indigo-400">
+              <Compass className="w-4 h-4" />
+            </div>
+          </div>
+          <div>
+            <div className="flex items-baseline justify-between mb-1.5">
+              <span className="text-2xl font-bold text-slate-900 dark:text-white">{profileCompletion}%</span>
+              <span className="text-[11px] font-medium text-indigo-600 dark:text-indigo-400">
+                {completedFields}/{totalFields} steps
+              </span>
+            </div>
+            <div className="h-1.5 bg-slate-100 dark:bg-gray-800 rounded-full overflow-hidden">
+              <div
+                className="h-full bg-gradient-to-r from-indigo-500 to-violet-500 rounded-full transition-all duration-500"
+                style={{ width: `${profileCompletion}%` }}
+              />
+            </div>
+          </div>
+        </div>
+
+        {/* Primary Resume Status */}
+        <div className="p-5 rounded-2xl glass-card space-y-3">
+          <div className="flex items-center justify-between">
+            <span className="text-xs font-medium text-slate-500 dark:text-gray-400">Resume Status</span>
+            <div className="w-8 h-8 rounded-lg bg-emerald-50 dark:bg-emerald-950/60 border border-emerald-200 dark:border-emerald-800 flex items-center justify-center text-emerald-600 dark:text-emerald-400">
+              <FileText className="w-4 h-4" />
+            </div>
+          </div>
+          <div>
+            <p className="text-base font-bold text-slate-900 dark:text-white truncate">
+              {primaryResume?.fileName || (primaryResume ? "Primary Active" : "No Resume")}
+            </p>
+            <p className="text-[11px] text-slate-500 dark:text-gray-400 mt-0.5 flex items-center gap-1">
+              {primaryResume ? (
+                <>
+                  <CheckCircle2 className="w-3 h-3 text-emerald-500" />
+                  <span>Vector Indexed (BGE-small)</span>
+                </>
+              ) : (
+                <Link href="/resumes" className="text-indigo-600 dark:text-indigo-400 hover:underline">
+                  + Upload PDF or DOCX
+                </Link>
+              )}
+            </p>
+          </div>
+        </div>
+
+        {/* Recommended Matches */}
+        <div className="p-5 rounded-2xl glass-card space-y-3">
+          <div className="flex items-center justify-between">
+            <span className="text-xs font-medium text-slate-500 dark:text-gray-400">Curated Job Matches</span>
+            <div className="w-8 h-8 rounded-lg bg-violet-50 dark:bg-violet-950/60 border border-violet-200 dark:border-violet-800 flex items-center justify-center text-violet-600 dark:text-violet-400">
+              <Briefcase className="w-4 h-4" />
+            </div>
+          </div>
+          <div>
+            <span className="text-2xl font-bold text-slate-900 dark:text-white">
+              {recsData?.data?.total || recommendations.length}
+            </span>
+            <p className="text-[11px] text-slate-500 dark:text-gray-400 mt-0.5">
+              Ranked with 5-signal hybrid formula
+            </p>
+          </div>
+        </div>
+
+        {/* Application Pipeline */}
+        <div className="p-5 rounded-2xl glass-card space-y-3">
+          <div className="flex items-center justify-between">
+            <span className="text-xs font-medium text-slate-500 dark:text-gray-400">Active Pipeline</span>
+            <div className="w-8 h-8 rounded-lg bg-amber-50 dark:bg-amber-950/60 border border-amber-200 dark:border-amber-800 flex items-center justify-center text-amber-600 dark:text-amber-400">
+              <Layers className="w-4 h-4" />
+            </div>
+          </div>
+          <div>
+            <div className="flex items-baseline gap-2">
+              <span className="text-2xl font-bold text-slate-900 dark:text-white">{applications.length}</span>
+              <span className="text-xs text-slate-500 dark:text-gray-400">tracked</span>
+            </div>
+            <p className="text-[11px] text-slate-500 dark:text-gray-400 mt-0.5">
+              {interviewCount} interviewing • {offerCount} offers
+            </p>
+          </div>
+        </div>
+      </div>
+
+      {/* Main Split Content: Recommended Jobs (Left 60%) + Skills & Pipeline (Right 40%) */}
+      <div className="grid grid-cols-1 lg:grid-cols-5 gap-6">
+        {/* Left Column (3/5): Curated Job Matches */}
+        <div className="lg:col-span-3 space-y-4">
+          <div className="flex items-center justify-between">
+            <div>
+              <h2 className="text-base font-bold text-slate-900 dark:text-white flex items-center gap-2">
+                <Briefcase className="w-4 h-4 text-indigo-500" />
+                Recommended Opportunities
+              </h2>
+              <p className="text-xs text-slate-500 dark:text-gray-400">
+                Matches derived from dense semantic vector alignment and required skill coverage
+              </p>
+            </div>
+            <Link
+              href="/jobs"
+              className="text-xs font-semibold text-indigo-600 dark:text-indigo-400 hover:underline flex items-center gap-1"
+            >
+              View all <ArrowRight className="w-3.5 h-3.5" />
+            </Link>
+          </div>
+
+          {recommendations.length > 0 ? (
+            <div className="space-y-3">
+              {recommendations.slice(0, 3).map((rec: any) => {
+                const job = rec.job || rec;
+                const score = rec.match_score || 88;
+                return (
+                  <div
+                    key={job._id || job.id}
+                    className="p-5 rounded-2xl glass-card hover:border-slate-300 dark:hover:border-gray-700 transition-all space-y-3"
+                  >
+                    <div className="flex items-start justify-between gap-3">
+                      <div>
+                        <div className="flex items-center gap-2">
+                          <span className="text-xs font-bold text-slate-700 dark:text-gray-300">{job.company}</span>
+                          <span className="text-slate-300 dark:text-gray-600">•</span>
+                          <span className="text-xs text-slate-500 dark:text-gray-400">{job.location}</span>
+                        </div>
+                        <h3 className="text-base font-bold text-slate-900 dark:text-white mt-0.5">
+                          {job.title}
+                        </h3>
+                      </div>
+                      <div className="px-2.5 py-1 rounded-full bg-emerald-50 dark:bg-emerald-950/60 border border-emerald-200 dark:border-emerald-800 text-emerald-700 dark:text-emerald-300 text-xs font-bold shrink-0">
+                        {score}% Match
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap gap-1.5">
+                      {(job.required_skills || ["Go", "Kubernetes", "PostgreSQL", "Redis"]).slice(0, 4).map((sk: string) => (
+                        <span
+                          key={sk}
+                          className="px-2 py-0.5 rounded-md bg-slate-100 dark:bg-gray-800 text-[11px] text-slate-600 dark:text-gray-300 border border-slate-200 dark:border-gray-700"
+                        >
+                          {sk}
+                        </span>
+                      ))}
+                    </div>
+
+                    <div className="flex items-center justify-between pt-2 border-t border-slate-100 dark:border-gray-800/80 text-xs">
+                      <span className="text-slate-500 dark:text-gray-400">
+                        {job.salary ? `${job.salary.currency} ${job.salary.min_amount} - ${job.salary.max_amount}` : "Competitive Compensation"}
+                      </span>
+                      <Link
+                        href="/jobs"
+                        className="font-semibold text-indigo-600 dark:text-indigo-400 hover:underline flex items-center gap-1"
+                      >
+                        Inspect Match Breakdown <ArrowRight className="w-3 h-3" />
+                      </Link>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          ) : (
+            <div className="p-8 rounded-2xl glass-card text-center space-y-3">
+              <div className="w-12 h-12 rounded-2xl bg-indigo-50 dark:bg-indigo-950/40 border border-indigo-200 dark:border-indigo-800 text-indigo-600 dark:text-indigo-400 flex items-center justify-center mx-auto">
+                <Compass className="w-6 h-6" />
+              </div>
+              <h3 className="font-bold text-slate-900 dark:text-white text-sm">No Recommendations Yet</h3>
+              <p className="text-xs text-slate-500 dark:text-gray-400 max-w-sm mx-auto">
+                Upload your resume to trigger dense vector search and match your qualifications against active opportunities.
+              </p>
+              <Link
+                href="/resumes"
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold shadow-md transition-all"
+              >
+                Upload Resume Now
+              </Link>
+            </div>
+          )}
+        </div>
+
+        {/* Right Column (2/5): Skill Gap Snapshot & Pipeline Status */}
+        <div className="lg:col-span-2 space-y-6">
+          {/* Skill Gap Snapshot Card */}
+          <div className="p-5 rounded-2xl glass-card space-y-4">
+            <div className="flex items-center justify-between">
+              <div>
+                <h3 className="font-bold text-sm text-slate-900 dark:text-white flex items-center gap-1.5">
+                  <Target className="w-4 h-4 text-indigo-500" />
+                  Target Skill Gap Snapshot
+                </h3>
+                <p className="text-[11px] text-slate-500 dark:text-gray-400 mt-0.5">
+                  Target: {user?.onboarding?.targetRole || "Backend Engineer"}
+                </p>
+              </div>
+              <Link
+                href="/career"
+                className="text-xs font-semibold text-indigo-600 dark:text-indigo-400 hover:underline"
+              >
+                Deep Matrix
+              </Link>
+            </div>
+
+            <div className="space-y-2 text-xs">
+              <div className="p-2.5 rounded-xl bg-emerald-50/60 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800/60 space-y-1">
+                <div className="flex items-center justify-between text-emerald-800 dark:text-emerald-300 font-semibold">
+                  <span className="flex items-center gap-1">
+                    <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" /> Core Strengths
+                  </span>
+                  <span>Verified</span>
+                </div>
+                <div className="flex flex-wrap gap-1 pt-1">
+                  {(user?.onboarding?.skills || ["Python", "Node.js", "TypeScript", "PostgreSQL"]).slice(0, 4).map((s: string) => (
+                    <span key={s} className="px-2 py-0.5 rounded bg-white dark:bg-gray-800 text-[10px] text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800/50">
+                      {s}
+                    </span>
+                  ))}
                 </div>
               </div>
-              <div className="mt-4 flex items-baseline justify-between">
-                <span className="text-3xl font-extrabold text-white">{card.value}</span>
-                <span className="text-[11px] text-emerald-400 font-medium flex items-center gap-0.5">
-                  <TrendingUp className="w-3 h-3" /> {card.change}
-                </span>
+
+              <div className="p-2.5 rounded-xl bg-rose-50/60 dark:bg-rose-950/30 border border-rose-200 dark:border-rose-800/60 space-y-1">
+                <div className="flex items-center justify-between text-rose-800 dark:text-rose-300 font-semibold">
+                  <span className="flex items-center gap-1">
+                    <AlertCircle className="w-3.5 h-3.5 text-rose-600 dark:text-rose-400" /> High-Priority Gaps
+                  </span>
+                  <span>Action Needed</span>
+                </div>
+                <div className="flex flex-wrap gap-1 pt-1">
+                  {["Kubernetes", "Apache Kafka", "System Design HLD"].map((s) => (
+                    <span key={s} className="px-2 py-0.5 rounded bg-white dark:bg-gray-800 text-[10px] text-rose-700 dark:text-rose-300 border border-rose-200 dark:border-rose-800/50">
+                      + {s}
+                    </span>
+                  ))}
+                </div>
               </div>
             </div>
-          );
-        })}
-      </div>
+          </div>
 
-      {/* Charts Section */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-        {/* Radar Chart: Technical Competency */}
-        <div className="p-6 rounded-2xl glass-card space-y-4">
-          <div className="flex items-center justify-between">
-            <div>
-              <h2 className="text-base font-bold text-white">Technical Competency Matrix</h2>
-              <p className="text-xs text-gray-400">Benchmark comparison against Tier-1 SDE requirements</p>
+          {/* Application Pipeline Status Card */}
+          <div className="p-5 rounded-2xl glass-card space-y-4">
+            <div className="flex items-center justify-between">
+              <div>
+                <h3 className="font-bold text-sm text-slate-900 dark:text-white flex items-center gap-1.5">
+                  <Layers className="w-4 h-4 text-indigo-500" />
+                  Application Pipeline
+                </h3>
+                <p className="text-[11px] text-slate-500 dark:text-gray-400 mt-0.5">
+                  Tracked stages in Kanban
+                </p>
+              </div>
+              <Link
+                href="/jobs"
+                className="text-xs font-semibold text-indigo-600 dark:text-indigo-400 hover:underline"
+              >
+                Kanban View
+              </Link>
             </div>
-            <Target className="w-5 h-5 text-indigo-400" />
-          </div>
-          <div className="h-72 w-full">
-            <ResponsiveContainer width="100%" height="100%">
-              <RadarChart cx="50%" cy="50%" outerRadius="80%" data={overview.skillsRadar}>
-                <PolarGrid stroke="#1f2937" />
-                <PolarAngleAxis dataKey="subject" stroke="#9ca3af" tick={{ fill: "#9ca3af", fontSize: 11 }} />
-                <Radar name="Candidate" dataKey="score" stroke="#6366f1" fill="#6366f1" fillOpacity={0.35} />
-              </RadarChart>
-            </ResponsiveContainer>
-          </div>
-        </div>
 
-        {/* Area Chart: Score Progress Over Time */}
-        <div className="p-6 rounded-2xl glass-card space-y-4">
-          <div className="flex items-center justify-between">
-            <div>
-              <h2 className="text-base font-bold text-white">Career Score Velocity</h2>
-              <p className="text-xs text-gray-400">Historical performance growth over 4 weeks</p>
+            <div className="grid grid-cols-4 gap-2 text-center text-xs">
+              <div className="p-2.5 rounded-xl bg-slate-50 dark:bg-gray-900/60 border border-slate-200 dark:border-gray-800">
+                <span className="text-[10px] text-slate-500 dark:text-gray-400">Wishlist</span>
+                <p className="text-base font-bold text-slate-900 dark:text-white mt-0.5">{wishlistCount}</p>
+              </div>
+              <div className="p-2.5 rounded-xl bg-blue-50/50 dark:bg-blue-950/30 border border-blue-200 dark:border-blue-800">
+                <span className="text-[10px] text-blue-600 dark:text-blue-400">Applied</span>
+                <p className="text-base font-bold text-blue-700 dark:text-blue-300 mt-0.5">{appliedCount}</p>
+              </div>
+              <div className="p-2.5 rounded-xl bg-amber-50/50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800">
+                <span className="text-[10px] text-amber-600 dark:text-amber-400">Interview</span>
+                <p className="text-base font-bold text-amber-700 dark:text-amber-300 mt-0.5">{interviewCount}</p>
+              </div>
+              <div className="p-2.5 rounded-xl bg-emerald-50/50 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800">
+                <span className="text-[10px] text-emerald-600 dark:text-emerald-400">Offer</span>
+                <p className="text-base font-bold text-emerald-700 dark:text-emerald-300 mt-0.5">{offerCount}</p>
+              </div>
             </div>
-            <TrendingUp className="w-5 h-5 text-emerald-400" />
-          </div>
-          <div className="h-72 w-full">
-            <ResponsiveContainer width="100%" height="100%">
-              <AreaChart data={overview.progressTimeline}>
-                <defs>
-                  <linearGradient id="careerColor" x1="0" y1="0" x2="0" y2="1">
-                    <stop offset="5%" stopColor="#6366f1" stopOpacity={0.4}/>
-                    <stop offset="95%" stopColor="#6366f1" stopOpacity={0}/>
-                  </linearGradient>
-                </defs>
-                <XAxis dataKey="date" stroke="#4b5563" tick={{ fill: "#9ca3af", fontSize: 11 }} />
-                <YAxis domain={[50, 100]} stroke="#4b5563" tick={{ fill: "#9ca3af", fontSize: 11 }} />
-                <Tooltip contentStyle={{ backgroundColor: "#111827", borderColor: "#1f2937", borderRadius: "12px" }} />
-                <Area type="monotone" dataKey="careerScore" stroke="#6366f1" fillOpacity={1} fill="url(#careerColor)" strokeWidth={2} />
-              </AreaChart>
-            </ResponsiveContainer>
           </div>
         </div>
       </div>

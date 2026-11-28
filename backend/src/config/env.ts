@@ -38,6 +38,10 @@ const envSchema = z.object({
   // or cares which implementation is active.
   UPLOAD_DIR: z.string().default("uploads"),
   MAX_RESUME_SIZE_MB: z.coerce.number().default(5),
+  AI_SERVICE_URL: z.string().default("http://localhost:8000"),
+
+  // Shared secret for authenticating calls to the AI service.
+  INTERNAL_API_SECRET: z.string().min(32, "INTERNAL_API_SECRET must be at least 32 chars"),
 });
 
 const parsed = envSchema.safeParse(process.env);
