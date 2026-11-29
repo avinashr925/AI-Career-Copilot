@@ -12,5 +12,6 @@ router.get("/metrics", adminController.getMetrics);
 router.patch("/users/:userId/role", adminController.updateUserRole);
 router.get("/crawl-health", adminController.getCrawlHealth);
 router.post("/crawl-trigger", adminController.triggerCrawl);
+router.get("/llm-costs", adminController.getLlmCosts);
 
 export default router;

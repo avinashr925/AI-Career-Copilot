@@ -51,3 +51,52 @@ async def delete_candidate_memory(candidate_id: str, memory_id: str):
     if not deleted:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Memory not found.")
     return {"status": "deleted", "id": memory_id}
+
+
+@router.get("/costs/daily")
+async def get_daily_costs(limit_days: int = 30):
+    """Aggregates daily LLM costs, token consumption, and call counts from llm_calls."""
+    from sqlalchemy import select, func, cast, Date
+    from app.db.models import LLMCall
+    from app.db.session import AsyncSessionLocal
+
+    async with AsyncSessionLocal() as session:
+        date_col = cast(LLMCall.created_at, Date).label("call_date")
+        stmt = (
+            select(
+                date_col,
+                LLMCall.provider,
+                LLMCall.model,
+                func.count(LLMCall.id).label("total_calls"),
+                func.sum(LLMCall.token_in).label("total_tokens_in"),
+                func.sum(LLMCall.token_out).label("total_tokens_out"),
+                func.sum(LLMCall.cost_usd).label("total_cost_usd"),
+                func.avg(LLMCall.latency_ms).label("avg_latency_ms"),
+            )
+            .group_by(date_col, LLMCall.provider, LLMCall.model)
+            .order_by(date_col.desc())
+            .limit(limit_days)
+        )
+        rows = (await session.execute(stmt)).all()
+
+        daily_data = [
+            {
+                "date": str(row.call_date),
+                "provider": row.provider,
+                "model": row.model,
+                "total_calls": int(row.total_calls or 0),
+                "total_tokens_in": int(row.total_tokens_in or 0),
+                "total_tokens_out": int(row.total_tokens_out or 0),
+                "total_cost_usd": round(float(row.total_cost_usd or 0.0), 6),
+                "avg_latency_ms": round(float(row.avg_latency_ms or 0.0), 1),
+            }
+            for row in rows
+        ]
+        total_spent = sum(d["total_cost_usd"] for d in daily_data)
+        return {
+            "currency": "USD",
+            "total_spent_usd": round(total_spent, 6),
+            "days_tracked": len(daily_data),
+            "daily_breakdown": daily_data,
+        }
+

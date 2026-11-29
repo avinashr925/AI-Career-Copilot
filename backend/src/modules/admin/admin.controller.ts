@@ -35,4 +35,10 @@ export const adminController = {
     const data = await aiClientService.triggerCrawl(source);
     res.status(200).json({ success: true, data });
   },
+
+  async getLlmCosts(req: Request, res: Response) {
+    const limitDays = parseInt(req.query.limitDays as string) || 30;
+    const data = await aiClientService.getDailyLlmCosts(limitDays);
+    res.status(200).json({ success: true, data });
+  },
 };

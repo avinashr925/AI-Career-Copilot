@@ -4,7 +4,7 @@ import uuid
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional, Tuple
 
-from sqlalchemy import delete, func, select
+from sqlalchemy import delete, func, select, or_
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -382,10 +382,17 @@ class PgVectorStoreService:
             session = AsyncSessionLocal()
         try:
             assert session is not None
+            conds = [Job.external_id == job_id]
+            try:
+                parsed_uuid = uuid.UUID(job_id)
+                conds.append(Job.id == parsed_uuid)
+            except (ValueError, AttributeError):
+                pass
+
             stmt = (
                 select(Job, Company.name)
                 .outerjoin(Company, Company.id == Job.company_id)
-                .where(Job.external_id == job_id)
+                .where(or_(*conds))
             )
             row = (await session.execute(stmt)).first()
             if not row:

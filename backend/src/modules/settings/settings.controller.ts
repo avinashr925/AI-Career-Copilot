@@ -6,12 +6,19 @@ import { Resume } from "@modules/resume/models/Resume.model";
 import { JobApplication } from "@modules/job-tracker/models/JobApplication.model";
 import { RagChat } from "@modules/rag/models/RagChat.model";
 import { aiClientService } from "@modules/ai/aiClient.service";
+import { getUserQuotaUsage } from "@middleware/llmQuota";
 import { logger } from "@utils/logger";
 
 export const settingsController = {
   async get(req: Request, res: Response) {
     const data = await settingsService.getSettings(req.user!.sub);
     res.status(200).json({ success: true, data });
+  },
+
+  async getUsage(req: Request, res: Response) {
+    const userId = req.user!.sub;
+    const usage = await getUserQuotaUsage(userId);
+    res.status(200).json({ success: true, data: usage });
   },
 
   async revokeSession(req: Request, res: Response) {

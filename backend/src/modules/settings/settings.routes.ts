@@ -7,6 +7,7 @@ const router = Router();
 router.use(requireAuth);
 
 router.get("/", settingsController.get);
+router.get("/usage", settingsController.getUsage);
 router.delete("/sessions/:sessionId", settingsController.revokeSession);
 router.delete("/account", settingsController.deleteAccount);
 

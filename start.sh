@@ -28,11 +28,20 @@ if ! command -v docker &> /dev/null || ! docker info &> /dev/null; then
   exit 1
 fi
 
-echo "Starting Postgres (pgvector), MongoDB, and Redis containers..."
-docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d postgres mongo redis
+# Detect if MongoDB is already running natively on the host (e.g. Homebrew mongod)
+CONTAINER_SERVICES="postgres redis"
+if lsof -i :27017 &>/dev/null || nc -z 127.0.0.1 27017 2>/dev/null; then
+  echo "  [INFO] MongoDB is already running on host (port 27017). Using host MongoDB."
+  echo "Starting Postgres (pgvector) and Redis containers..."
+  docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d postgres redis
+else
+  echo "Starting Postgres (pgvector), MongoDB, and Redis containers..."
+  docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d postgres mongo redis
+  CONTAINER_SERVICES="postgres mongo redis"
+fi
 
-echo "Waiting for Postgres, MongoDB, and Redis to become healthy..."
-for svc in postgres mongo redis; do
+echo "Waiting for container services to become healthy..."
+for svc in $CONTAINER_SERVICES; do
   for i in $(seq 1 30); do
     status=$(docker inspect --format='{{.State.Health.Status}}' "$(docker compose ps -q "$svc")" 2>/dev/null || echo "starting")
     if [ "$status" = "healthy" ]; then

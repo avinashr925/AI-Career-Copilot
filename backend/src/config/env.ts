@@ -42,6 +42,7 @@ const envSchema = z.object({
 
   // Shared secret for authenticating calls to the AI service.
   INTERNAL_API_SECRET: z.string().min(32, "INTERNAL_API_SECRET must be at least 32 chars"),
+  REDIS_URL: z.string().default("redis://127.0.0.1:6379"),
 });
 
 const parsed = envSchema.safeParse(process.env);

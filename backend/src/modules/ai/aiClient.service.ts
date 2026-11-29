@@ -341,4 +341,13 @@ export const aiClientService = {
     if (!res.ok) throw new Error(`Failed to delete AI data (${res.status})`);
     return res.json();
   },
+
+  async getDailyLlmCosts(limitDays = 30): Promise<any> {
+    const res = await fetch(`${this.baseUrl}/api/v1/agent/costs/daily?limit_days=${limitDays}`, {
+      headers: { ...this.authHeaders() },
+      signal: AbortSignal.timeout(10000),
+    });
+    if (!res.ok) throw new Error(`Failed to fetch daily LLM costs (${res.status})`);
+    return res.json();
+  },
 };
