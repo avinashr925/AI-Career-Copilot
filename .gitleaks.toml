@@ -1,0 +1,26 @@
+# Gitleaks configuration for AI Career Copilot
+
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Global allowlist for model names, test fixtures, gitignored paths and false positives"
+regexes = [
+    '''claude-3-5-haiku-20241022''',
+    '''test_internal_api_secret_at_least_32_characters_long''',
+    '''test-[a-zA-Z0-9_-]+''',
+    '''setLinkedinUrl''',
+]
+paths = [
+    '''(^|/)__tests__/''',
+    '''(^|/)tests/''',
+    '''(^|/)test/''',
+    '''\.env(\..+)?$''',
+    '''\.next/''',
+    '''node_modules/''',
+    '''venv/''',
+    '''\.venv/''',
+    '''dist/''',
+    '''build/''',
+    '''package-lock\.json$''',
+]

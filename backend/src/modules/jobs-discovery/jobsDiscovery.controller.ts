@@ -96,4 +96,14 @@ export const jobsDiscoveryController = {
       return res.status(500).json({ success: false, error: { message: err.message } });
     }
   },
+
+  async preview(req: Request, res: Response) {
+    try {
+      const results = await aiClientService.searchJobs("", {}, 3);
+      return res.status(200).json({ success: true, data: results });
+    } catch (err: any) {
+      logger.warn({ msg: "Job discovery preview fallback", err: err.message });
+      return res.status(200).json({ success: true, data: { jobs: [], total_matches: 0 } });
+    }
+  },
 };

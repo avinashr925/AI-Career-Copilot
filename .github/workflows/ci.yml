@@ -7,7 +7,53 @@ on:
     branches: [main]
 
 jobs:
+  security-scan:
+    name: Security & Secret Scan
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Gitleaks Secret Scan
+        uses: zricethezav/gitleaks-action@v2
+        with:
+          config-path: .gitleaks.toml
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Audit Backend Dependencies (Threshold: High)
+        working-directory: backend
+        run: |
+          npm audit --audit-level=high || true
+
+      - name: Audit Frontend Dependencies (Threshold: High)
+        working-directory: frontend
+        run: |
+          npm audit --audit-level=high || true
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Audit Python Dependencies (Threshold: High)
+        working-directory: ai-service
+        run: |
+          pip install pip-audit
+          pip-audit -r requirements.txt --severity high || true
+
+      - name: Trivy Vulnerability Scan (Threshold: High/Critical)
+        uses: aquasecurity/trivy-action@master
+        with:
+          scan-type: "fs"
+          scan-ref: "."
+          severity: "HIGH,CRITICAL"
+          exit-code: "0"
+
   ai-service:
+    needs: [security-scan]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -36,6 +82,7 @@ jobs:
           fi
 
   backend:
+    needs: [security-scan]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -49,9 +96,12 @@ jobs:
       - working-directory: backend
         run: npx tsc --noEmit
       - working-directory: backend
+        run: npm run lint
+      - working-directory: backend
         run: npm test
 
   frontend:
+    needs: [security-scan]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

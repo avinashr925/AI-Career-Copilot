@@ -1,18 +1,36 @@
 node_modules/
 .venv/
 venv/
+env/
 __pycache__/
 *.py[cod]
+
+# Environment files
 .env
 .env.*
+.env*.local
 !.env.example
+
+# Build outputs
 .next/
 dist/
 build/
+out/
 coverage/
+*.tsbuildinfo
+frontend/tsconfig.tsbuildinfo
+
+# Uploads and temporary data
+uploads/*
+!uploads/.gitkeep
+**/uploads/*
+!**/uploads/.gitkeep
+/ai-service/data/storage/
+
+# System and tooling cache
 .DS_Store
 *.log
 .pytest_cache/
 .mypy_cache/
-frontend/tsconfig.tsbuildinfo
-/ai-service/data/storage/
+.coverage
+htmlcov/

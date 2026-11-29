@@ -4,6 +4,9 @@ import { jobsDiscoveryController } from "./jobsDiscovery.controller";
 
 const router = Router();
 
+// Public endpoint for live preview on landing page
+router.get("/preview", jobsDiscoveryController.preview);
+
 router.use(requireAuth);
 
 router.post("/search", jobsDiscoveryController.search);
