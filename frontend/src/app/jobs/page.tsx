@@ -36,7 +36,7 @@ interface JobApplication {
   role: string;
   salary?: string;
   location?: string;
-  status: "wishlist" | "applied" | "interview" | "rejected" | "offer" | "accepted" | "archived";
+  status: "wishlist" | "applied" | "oa" | "interview" | "rejected" | "offer" | "accepted" | "archived";
   applicationUrl?: string;
   interviewDate?: string;
   notes?: string;
@@ -85,19 +85,28 @@ interface RecommendedJobMatch {
 const KANBAN_COLUMNS: Array<{ key: JobApplication["status"]; label: string; color: string }> = [
   { key: "wishlist", label: "Wishlist", color: "border-t-slate-400 bg-slate-500/5 text-slate-500" },
   { key: "applied", label: "Applied", color: "border-t-blue-500 bg-blue-500/5 text-blue-500" },
+  { key: "oa", label: "Assessment (OA)", color: "border-t-violet-500 bg-violet-500/5 text-violet-500" },
   { key: "interview", label: "Interviewing", color: "border-t-amber-500 bg-amber-500/5 text-amber-500" },
-  { key: "offer", label: "Offer Received", color: "border-t-emerald-500 bg-emerald-500/5 text-emerald-500" },
+  { key: "offer", label: "Offer", color: "border-t-emerald-500 bg-emerald-500/5 text-emerald-500" },
+  { key: "accepted", label: "Accepted", color: "border-t-teal-500 bg-teal-500/5 text-teal-500" },
   { key: "rejected", label: "Rejected", color: "border-t-rose-500 bg-rose-500/5 text-rose-500" },
+  { key: "archived", label: "Archived", color: "border-t-gray-400 bg-gray-500/5 text-gray-500" },
 ];
 
 export default function JobsPage() {
   const queryClient = useQueryClient();
   const [activeTab, setActiveTab] = useState<"discovery" | "tracker">("discovery");
+  const [trackerView, setTrackerView] = useState<"kanban" | "list">("kanban");
 
   // Search & Filters State
   const [searchQuery, setSearchQuery] = useState("");
   const [workplaceFilter, setWorkplaceFilter] = useState<string>("all"); // "all", "Remote", "Hybrid", "On-site"
   const [expFilter, setExpFilter] = useState<string>("all"); // "all", "Junior", "Mid", "Senior", "Staff"
+  const [typeFilter, setTypeFilter] = useState<string>("all"); // "all", "internship", "fulltime"
+  const [page, setPage] = useState<number>(1);
+  const [coverNote, setCoverNote] = useState<string | null>(null);
+  const [coverNoteJobId, setCoverNoteJobId] = useState<string | null>(null);
+  const [coverNoteLoading, setCoverNoteLoading] = useState(false);
 
   // Selected Job for Split-Pane Detail Inspection
   const [selectedJobId, setSelectedJobId] = useState<string | null>(null);
@@ -105,6 +114,7 @@ export default function JobsPage() {
   // Kanban Modal & Notification State
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
   const [saveSuccessMsg, setSaveSuccessMsg] = useState<string | null>(null);
+  const [actionErrorMsg, setActionErrorMsg] = useState<string | null>(null);
 
   // Form State for manual Kanban entry
   const [formCompany, setFormCompany] = useState("");
@@ -151,8 +161,9 @@ export default function JobsPage() {
         method: "POST",
         body: JSON.stringify(newJob),
       }),
-    onSuccess: () => {
+    onSuccess: (_data, variables: any) => {
       queryClient.invalidateQueries({ queryKey: ["jobs-tracker"] });
+      setActionErrorMsg(null);
       setIsAddModalOpen(false);
       setFormCompany("");
       setFormRole("");
@@ -160,6 +171,13 @@ export default function JobsPage() {
       setFormLocation("");
       setFormUrl("");
       setFormNotes("");
+      if (variables?.role && variables?.company) {
+        setSaveSuccessMsg(`Saved "${variables.role}" at ${variables.company} to your Application Tracker!`);
+        setTimeout(() => setSaveSuccessMsg(null), 4000);
+      }
+    },
+    onError: (err: any) => {
+      setActionErrorMsg(err?.message || "Failed to save application.");
     },
   });
 
@@ -181,19 +199,24 @@ export default function JobsPage() {
     },
   });
 
-  const handleSearch = () => {
+  const handleSearch = (nextPage = 1) => {
     const filters: any = {};
     if (workplaceFilter !== "all") filters.workplace_type = workplaceFilter;
     if (expFilter !== "all") filters.experience_level = expFilter;
+    if (typeFilter === "internship") filters.is_internship = true;
+    if (typeFilter === "fulltime") filters.is_internship = false;
 
+    setPage(nextPage);
     searchMutation.mutate({
       query: searchQuery || undefined,
       ...filters,
       limit: 25,
+      offset: (nextPage - 1) * 25,
     });
   };
 
   const handleSaveToTracker = (job: DiscoveredJob, matchScore?: number) => {
+    setActionErrorMsg(null);
     createTrackerMutation.mutate({
       company: job.company,
       role: job.title,
@@ -203,13 +226,30 @@ export default function JobsPage() {
       applicationUrl: job.application_url || undefined,
       notes: matchScore ? `Discovered via Hybrid Matcher (Score: ${matchScore}%)` : "Discovered via Semantic Search",
     });
+  };
 
-    setSaveSuccessMsg(`Saved "${job.title}" at ${job.company} to your Application Tracker!`);
-    setTimeout(() => setSaveSuccessMsg(null), 4000);
+  const handleGenerateCoverNote = async (jobId: string) => {
+    setCoverNoteLoading(true);
+    setActionErrorMsg(null);
+    setCoverNote(null);
+    setCoverNoteJobId(jobId);
+    try {
+      const res = await apiFetch<any>(`/jobs/discovery/${encodeURIComponent(jobId)}/cover-note`, {
+        method: "POST",
+        timeoutMs: 45000,
+      });
+      setCoverNote(res?.data?.cover_note || res?.data?.draft || JSON.stringify(res?.data || ""));
+    } catch (err: any) {
+      setActionErrorMsg(err?.message || "Failed to generate grounded cover note.");
+    } finally {
+      setCoverNoteLoading(false);
+    }
   };
 
   // Determine current job list based on search vs recommendations
-  const isSearchActive = searchMutation.isSuccess && (searchQuery.trim().length > 0 || workplaceFilter !== "all" || expFilter !== "all");
+  const isSearchActive =
+    searchMutation.isSuccess &&
+    (searchQuery.trim().length > 0 || workplaceFilter !== "all" || expFilter !== "all" || typeFilter !== "all" || page > 1);
 
   const jobsList: Array<{ job: DiscoveredJob; matchScore?: number; recMatch?: RecommendedJobMatch }> = isSearchActive
     ? (searchMutation.data?.data?.jobs || []).map((item) => ({
@@ -272,6 +312,13 @@ export default function JobsPage() {
         </div>
       )}
 
+      {actionErrorMsg && (
+        <div className="p-3.5 rounded-xl bg-rose-50 dark:bg-red-950/40 border border-rose-200 dark:border-red-800 text-rose-800 dark:text-red-300 text-xs font-medium flex items-center gap-2">
+          <AlertCircle className="w-4 h-4 shrink-0" />
+          <span>{actionErrorMsg}</span>
+        </div>
+      )}
+
       {/* TAB 1: SPLIT-PANE JOB DISCOVERY & RANKING */}
       {activeTab === "discovery" && (
         <div className="space-y-5">
@@ -315,8 +362,20 @@ export default function JobsPage() {
                   <option value="Staff">Staff</option>
                 </select>
 
+                <select
+                  value={typeFilter}
+                  onChange={(e) => setTypeFilter(e.target.value)}
+                  aria-label="Filter by employment type"
+                  className="py-2 px-3 rounded-xl bg-slate-50 dark:bg-gray-900/80 border border-slate-200 dark:border-gray-800 text-xs text-slate-700 dark:text-gray-300 focus:outline-none"
+                >
+                  <option value="all">Type: All</option>
+                  <option value="internship">Internship</option>
+                  <option value="fulltime">Full-Time</option>
+                </select>
+
                 <button
-                  onClick={handleSearch}
+                  type="button"
+                  onClick={() => handleSearch(1)}
                   disabled={searchMutation.isPending}
                   className="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white font-semibold text-xs shadow-md transition-all flex items-center gap-1.5 shrink-0"
                 >
@@ -445,7 +504,7 @@ export default function JobsPage() {
                       </div>
 
                       {/* Primary Actions */}
-                      <div className="flex items-center gap-2">
+                      <div className="flex flex-wrap items-center gap-2">
                         {activeSelected.job.application_url && (
                           <a
                             href={activeSelected.job.application_url}
@@ -457,13 +516,36 @@ export default function JobsPage() {
                           </a>
                         )}
                         <button
+                          type="button"
                           onClick={() => handleSaveToTracker(activeSelected.job, activeSelected.matchScore)}
+                          disabled={createTrackerMutation.isPending}
                           className="px-3.5 py-2 rounded-xl border border-slate-200 dark:border-gray-700 bg-white dark:bg-gray-800 text-slate-700 dark:text-gray-200 hover:text-indigo-600 text-xs font-semibold shadow-sm transition-all flex items-center gap-1"
                         >
                           <Bookmark className="w-3.5 h-3.5" /> Save to Tracker
                         </button>
+                        <button
+                          type="button"
+                          onClick={() => handleGenerateCoverNote(activeSelected.job.job_id)}
+                          disabled={coverNoteLoading}
+                          className="px-3.5 py-2 rounded-xl border border-indigo-200 dark:border-indigo-800 bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 text-xs font-semibold transition-all flex items-center gap-1"
+                        >
+                          {coverNoteLoading ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Sparkles className="w-3.5 h-3.5" />}
+                          Cover Note
+                        </button>
                       </div>
                     </div>
+
+                    {coverNoteJobId === activeSelected.job.job_id && coverNote && (
+                      <div className="p-4 rounded-xl bg-indigo-50/70 dark:bg-indigo-950/40 border border-indigo-200 dark:border-indigo-800 space-y-1.5 text-xs">
+                        <div className="flex items-center justify-between">
+                          <span className="font-bold text-indigo-700 dark:text-indigo-300">Grounded Cover Note Draft</span>
+                          <button type="button" onClick={() => setCoverNote(null)} aria-label="Close cover note">
+                            <X className="w-3.5 h-3.5 text-slate-500" />
+                          </button>
+                        </div>
+                        <p className="text-slate-700 dark:text-gray-200 whitespace-pre-line leading-relaxed">{coverNote}</p>
+                      </div>
+                    )}
                   </div>
 
                   {/* 5-Signal Match Analysis Card */}
@@ -577,22 +659,93 @@ export default function JobsPage() {
                 Track your active job applications across all recruitment stages
               </p>
             </div>
-            <button
-              onClick={() => setIsAddModalOpen(true)}
-              className="px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-semibold text-xs shadow-md transition-all flex items-center gap-1.5"
-            >
-              <Plus className="w-3.5 h-3.5" /> Add Application
-            </button>
+            <div className="flex items-center gap-2">
+              <div className="flex rounded-xl bg-slate-100 dark:bg-gray-900 border border-slate-200 dark:border-gray-800 p-1 text-xs">
+                <button
+                  type="button"
+                  onClick={() => setTrackerView("kanban")}
+                  className={`px-3 py-1 rounded-lg font-semibold ${trackerView === "kanban" ? "bg-indigo-600 text-white" : "text-slate-600 dark:text-gray-400"}`}
+                >
+                  Kanban
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setTrackerView("list")}
+                  className={`px-3 py-1 rounded-lg font-semibold ${trackerView === "list" ? "bg-indigo-600 text-white" : "text-slate-600 dark:text-gray-400"}`}
+                >
+                  List
+                </button>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsAddModalOpen(true)}
+                className="px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-semibold text-xs shadow-md transition-all flex items-center gap-1.5"
+              >
+                <Plus className="w-3.5 h-3.5" /> Add Application
+              </button>
+            </div>
           </div>
 
-          {/* Kanban Columns Grid */}
-          <div className="grid grid-cols-1 md:grid-cols-5 gap-4 overflow-x-auto pb-4">
+          {trackerView === "list" ? (
+            <div className="rounded-2xl glass-card border border-slate-200 dark:border-gray-800 overflow-x-auto">
+              <table className="w-full text-left text-xs">
+                <thead className="bg-slate-50 dark:bg-gray-900/70 border-b border-slate-200 dark:border-gray-800 text-slate-500 dark:text-gray-400">
+                  <tr>
+                    <th className="py-3 px-4">Company</th>
+                    <th className="py-3 px-4">Role</th>
+                    <th className="py-3 px-4">Stage</th>
+                    <th className="py-3 px-4">Salary</th>
+                    <th className="py-3 px-4">Added</th>
+                    <th className="py-3 px-4 text-right">Action</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 dark:divide-gray-800">
+                  {trackedJobs.map((app: any) => (
+                    <tr key={app._id}>
+                      <td className="py-3 px-4 font-bold text-indigo-600 dark:text-indigo-400">{app.company}</td>
+                      <td className="py-3 px-4 font-medium text-slate-900 dark:text-white">{app.role}</td>
+                      <td className="py-3 px-4">
+                        <select
+                          value={app.status}
+                          aria-label={`Stage for ${app.company} ${app.role}`}
+                          onChange={(e) => updateStatusMutation.mutate({ id: app._id, status: e.target.value as any })}
+                          className="bg-slate-50 dark:bg-gray-800 border border-slate-200 dark:border-gray-700 rounded text-xs py-1 px-2 text-slate-800 dark:text-gray-200"
+                        >
+                          {KANBAN_COLUMNS.map((c) => (
+                            <option key={c.key} value={c.key}>{c.label}</option>
+                          ))}
+                        </select>
+                      </td>
+                      <td className="py-3 px-4 text-slate-500 dark:text-gray-400">{app.salary || "—"}</td>
+                      <td className="py-3 px-4 text-slate-400">{new Date(app.createdAt).toLocaleDateString()}</td>
+                      <td className="py-3 px-4 text-right">
+                        <button
+                          type="button"
+                          onClick={() => deleteTrackerMutation.mutate(app._id)}
+                          aria-label={`Delete ${app.role}`}
+                          className="text-slate-400 hover:text-rose-500 p-1"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </td>
+                    </tr>
+                  ))}
+                  {trackedJobs.length === 0 && (
+                    <tr>
+                      <td colSpan={6} className="py-8 text-center text-slate-400">No tracked applications yet.</td>
+                    </tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
+          ) : (
+          <div className="flex gap-4 overflow-x-auto pb-4">
             {KANBAN_COLUMNS.map((col) => {
               const colJobs = trackedJobs.filter((j: any) => j.status === col.key);
               return (
                 <div
                   key={col.key}
-                  className="rounded-2xl glass-card border border-slate-200 dark:border-gray-800 p-3 flex flex-col min-h-[450px] space-y-3"
+                  className="min-w-[240px] flex-1 rounded-2xl glass-card border border-slate-200 dark:border-gray-800 p-3 flex flex-col min-h-[450px] space-y-3"
                 >
                   <div className="flex items-center justify-between pb-2 border-b border-slate-200 dark:border-gray-800 px-1">
                     <span className="text-xs font-bold text-slate-900 dark:text-white">{col.label}</span>
@@ -643,9 +796,12 @@ export default function JobsPage() {
                           >
                             <option value="wishlist">Wishlist</option>
                             <option value="applied">Applied</option>
-                            <option value="interview">Interview</option>
+                            <option value="oa">Assessment (OA)</option>
+                            <option value="interview">Interviewing</option>
                             <option value="offer">Offer</option>
+                            <option value="accepted">Accepted</option>
                             <option value="rejected">Rejected</option>
+                            <option value="archived">Archived</option>
                           </select>
                           <span className="text-[10px] text-slate-400">
                             {new Date(app.createdAt).toLocaleDateString()}
@@ -662,12 +818,18 @@ export default function JobsPage() {
               );
             })}
           </div>
+          )}
         </div>
       )}
 
       {/* Manual Add Application Modal */}
       {isAddModalOpen && (
-        <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
+        <div
+          className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Add job application"
+        >
           <div className="w-full max-w-md bg-white dark:bg-gray-900 border border-slate-200 dark:border-gray-800 rounded-2xl p-6 space-y-4 shadow-xl">
             <div className="flex items-center justify-between border-b border-slate-200 dark:border-gray-800 pb-3">
               <h3 className="font-bold text-base text-slate-900 dark:text-white">Add Application to Pipeline</h3>

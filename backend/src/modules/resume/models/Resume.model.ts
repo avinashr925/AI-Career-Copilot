@@ -50,7 +50,9 @@ export interface IResume extends Document {
   };
   rawText: string;
   parsedSections: IResumeSection;
-  status: "pending" | "parsed" | "failed";
+  status: "pending" | "parsed" | "ocr_required" | "failed";
+  isScanned: boolean;
+  warnings: string[];
   createdAt: Date;
   updatedAt: Date;
 }
@@ -109,7 +111,9 @@ const resumeSchema = new Schema<IResume>(
       ],
       certifications: { type: [String], default: [] },
     },
-    status: { type: String, enum: ["pending", "parsed", "failed"], default: "parsed" },
+    status: { type: String, enum: ["pending", "parsed", "ocr_required", "failed"], default: "parsed" },
+    isScanned: { type: Boolean, default: false },
+    warnings: { type: [String], default: [] },
   },
   { timestamps: true }
 );

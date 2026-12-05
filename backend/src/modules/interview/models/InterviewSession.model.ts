@@ -5,6 +5,7 @@ export type InterviewCategory =
   | "system_design_hld"
   | "system_design_lld"
   | "behavioral"
+  | "hr"
   | "frontend"
   | "backend"
   | "ml";
@@ -42,7 +43,7 @@ const interviewSessionSchema = new Schema<IInterviewSession>(
     userId: { type: Schema.Types.ObjectId, ref: "User", required: true, index: true },
     category: {
       type: String,
-      enum: ["dsa", "system_design_hld", "system_design_lld", "behavioral", "frontend", "backend", "ml"],
+      enum: ["dsa", "system_design_hld", "system_design_lld", "behavioral", "hr", "frontend", "backend", "ml"],
       required: true,
     },
     title: { type: String, required: true },

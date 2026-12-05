@@ -7,7 +7,7 @@ const app = createApp();
 describe("Notification Module", () => {
   let authHeader: string;
 
-  beforeAll(async () => {
+  beforeEach(async () => {
     const creds = await registerTestUserAndGetToken(app, "notif_user");
     authHeader = creds.authHeader;
   });

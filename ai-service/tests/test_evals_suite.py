@@ -51,8 +51,9 @@ async def test_fast_eval_suite_runs_cleanly(monkeypatch):
     import evals.runner as runner_mod
     monkeypatch.setattr(runner_mod, "vector_store", vs_mod.vector_store)
 
-    report = await run_full_eval_suite(fast=True)
+    report = await run_full_eval_suite(fast=True, write_report=False)
     assert "retrieval" in report
     assert "rag" in report
     assert "agent" in report
     assert "judge_calibration" in report
+    assert report["rag"]["abstention_accuracy"] >= 0.0

@@ -4,10 +4,10 @@
   "private": true,
   "scripts": {
     "dev": "nodemon --exec \"ts-node -r tsconfig-paths/register\" src/server.ts",
-    "build": "tsc -p tsconfig.json",
+    "build": "tsc -p tsconfig.json && node scripts/resolve-aliases.js",
     "start": "node dist/server.js",
     "lint": "eslint \"src/**/*.ts\"",
-    "test": "jest --runInBand",
+    "test": "jest --runInBand --forceExit",
     "test:watch": "jest --watch"
   },
   "dependencies": {

@@ -31,6 +31,7 @@ export interface IResumeAnalysis extends Document {
     certificationsCount: number;
   };
   recruiterSummary?: string;
+  scoringMethodology?: string;
   suggestions: Array<{
     type: "critical" | "warning" | "tip";
     category: string;
@@ -72,6 +73,7 @@ const resumeAnalysisSchema = new Schema<IResumeAnalysis>(
       certificationsCount: Number,
     },
     recruiterSummary: { type: String },
+    scoringMethodology: { type: String },
     suggestions: [
       {
         type: { type: String, enum: ["critical", "warning", "tip"], required: true },
@@ -83,5 +85,7 @@ const resumeAnalysisSchema = new Schema<IResumeAnalysis>(
   },
   { timestamps: true }
 );
+
+resumeAnalysisSchema.index({ resumeId: 1, userId: 1 }, { unique: true });
 
 export const ResumeAnalysis = model<IResumeAnalysis>("ResumeAnalysis", resumeAnalysisSchema);

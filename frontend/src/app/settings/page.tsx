@@ -1,5 +1,7 @@
 "use client";
 
+import Link from "next/link";
+import { useState, useEffect } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { apiFetch } from "@/lib/api";
 import { useTheme } from "@/components/ThemeProvider";
@@ -14,11 +16,15 @@ import {
   Sun,
   Moon,
   Palette,
+  BellRing,
+  ArrowRight,
+  AlertCircle,
 } from "lucide-react";
 
 export default function SettingsPage() {
   const queryClient = useQueryClient();
   const { theme, resolvedTheme, setTheme } = useTheme();
+  const [prefStatus, setPrefStatus] = useState<string>("");
 
   const { data } = useQuery({
     queryKey: ["settings"],
@@ -42,11 +48,53 @@ export default function SettingsPage() {
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ["agent-memories"] }),
   });
 
+  const prefMutation = useMutation({
+    mutationFn: (patch: Record<string, any>) =>
+      apiFetch("/settings/preferences", {
+        method: "PATCH",
+        body: JSON.stringify(patch),
+      }),
+    onSuccess: () => {
+      setPrefStatus("Preferences saved");
+      queryClient.invalidateQueries({ queryKey: ["settings"] });
+      setTimeout(() => setPrefStatus(""), 2500);
+    },
+  });
+
   const settings = data?.data || {
     profile: { name: "-", email: "-", provider: "local" },
+    preferences: {
+      theme: "system",
+      emailAlerts: true,
+      weeklyReport: true,
+      interviewReminders: true,
+      deadlineReminders: true,
+      jobMatchAlerts: true,
+    },
     activeSessions: [],
   };
+  const prefs = settings.preferences || {};
+  const [localPrefs, setLocalPrefs] = useState(prefs);
+
+  useEffect(() => {
+    if (data?.data?.preferences) {
+      setLocalPrefs(data.data.preferences);
+    }
+  }, [data?.data?.preferences]);
+
   const memories = memoriesData?.data?.memories ?? [];
+
+  const handleThemeSelect = (nextTheme: "light" | "dark" | "system") => {
+    setTheme(nextTheme);
+    setLocalPrefs((p: any) => ({ ...p, theme: nextTheme }));
+    prefMutation.mutate({ theme: nextTheme });
+  };
+
+  const togglePref = (key: string) => {
+    const nextVal = !localPrefs[key];
+    setLocalPrefs((p: any) => ({ ...p, [key]: nextVal }));
+    prefMutation.mutate({ [key]: nextVal });
+  };
 
   return (
     <div className="space-y-8 max-w-4xl animate-in fade-in duration-300">
@@ -72,7 +120,8 @@ export default function SettingsPage() {
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 pt-2">
           {/* Light Mode Card */}
           <button
-            onClick={() => setTheme("light")}
+            type="button"
+            onClick={() => handleThemeSelect("light")}
             className={`p-4 rounded-xl border text-left transition-all relative ${
               theme === "light"
                 ? "border-indigo-600 bg-indigo-50/50 dark:bg-indigo-950/20 ring-2 ring-indigo-500/20"
@@ -97,7 +146,8 @@ export default function SettingsPage() {
 
           {/* Dark Mode Card */}
           <button
-            onClick={() => setTheme("dark")}
+            type="button"
+            onClick={() => handleThemeSelect("dark")}
             className={`p-4 rounded-xl border text-left transition-all relative ${
               theme === "dark"
                 ? "border-indigo-600 bg-indigo-50/50 dark:bg-indigo-950/20 ring-2 ring-indigo-500/20"
@@ -122,7 +172,8 @@ export default function SettingsPage() {
 
           {/* System Mode Card (Default) */}
           <button
-            onClick={() => setTheme("system")}
+            type="button"
+            onClick={() => handleThemeSelect("system")}
             className={`p-4 rounded-xl border text-left transition-all relative ${
               theme === "system"
                 ? "border-indigo-600 bg-indigo-50/50 dark:bg-indigo-950/20 ring-2 ring-indigo-500/20"
@@ -237,6 +288,62 @@ export default function SettingsPage() {
             ))}
           </div>
         )}
+      </div>
+
+      {/* Notification Preferences */}
+      <div className="p-6 rounded-2xl glass-card space-y-4">
+        <div className="flex items-center justify-between">
+          <h2 className="font-bold text-base text-slate-900 dark:text-white flex items-center gap-2">
+            <BellRing className="w-5 h-5 text-indigo-500" /> Notification &amp; Alert Preferences
+          </h2>
+          {prefStatus && (
+            <span className="text-xs font-semibold text-emerald-600 dark:text-emerald-400">{prefStatus}</span>
+          )}
+        </div>
+        {prefMutation.isError && (
+          <div className="p-3 rounded-xl bg-rose-50 dark:bg-rose-950/30 text-xs text-rose-700 dark:text-rose-300 flex items-center gap-2">
+            <AlertCircle className="w-4 h-4 shrink-0" />
+            <span>{(prefMutation.error as Error)?.message || "Failed to update preference."}</span>
+          </div>
+        )}
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+          {[
+            { key: "emailAlerts", label: "Email Security & Account Alerts" },
+            { key: "jobMatchAlerts", label: "High-Fit Job Match Notifications" },
+            { key: "interviewReminders", label: "Upcoming Interview Reminders" },
+            { key: "deadlineReminders", label: "Application Deadline Reminders" },
+            { key: "weeklyReport", label: "Weekly Career Readiness Digest" },
+          ].map((item) => (
+            <label
+              key={item.key}
+              className="p-3.5 rounded-xl bg-slate-50 dark:bg-gray-900/60 border border-slate-200 dark:border-gray-800 flex items-center justify-between gap-3 cursor-pointer"
+            >
+              <span className="font-medium text-slate-800 dark:text-gray-200">{item.label}</span>
+              <input
+                type="checkbox"
+                checked={Boolean(localPrefs[item.key])}
+                onChange={() => togglePref(item.key)}
+                className="rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
+              />
+            </label>
+          ))}
+        </div>
+      </div>
+
+      {/* Data & Account Deletion Link */}
+      <div className="p-6 rounded-2xl glass-card flex flex-col sm:flex-row sm:items-center justify-between gap-4 border border-slate-200 dark:border-gray-800">
+        <div>
+          <h2 className="font-bold text-sm text-slate-900 dark:text-white">Data Privacy &amp; Account Deletion</h2>
+          <p className="text-xs text-slate-500 dark:text-gray-400 mt-0.5">
+            Inspect what data is stored in MongoDB and pgvector, or permanently delete your account.
+          </p>
+        </div>
+        <Link
+          href="/privacy"
+          className="px-4 py-2 rounded-xl bg-rose-50 dark:bg-rose-950/30 border border-rose-200 dark:border-rose-900/50 text-rose-700 dark:text-rose-300 text-xs font-semibold inline-flex items-center gap-1.5 shrink-0"
+        >
+          Privacy &amp; Delete Account <ArrowRight className="w-3.5 h-3.5" />
+        </Link>
       </div>
     </div>
   );

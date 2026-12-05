@@ -64,3 +64,4 @@ class CandidateExtractionResult(BaseModel):
     ocr_required: bool = Field(False, description="Flag indicating OCR is required for text extraction")
     warnings: List[str] = Field(default_factory=list, description="Parsing notices, missing sections, or unverified claims")
     raw_text_length: int = Field(0, description="Character count of extracted raw text")
+    raw_text: str = Field("", description="Extracted raw text from document")

@@ -1,5 +1,5 @@
 import { InterviewSession, IInterviewSession, InterviewCategory } from "../models/InterviewSession.model";
-import { NotFoundError } from "@utils/AppError";
+import { BadRequestError, NotFoundError } from "@utils/AppError";
 import { aiClientService } from "@modules/ai/aiClient.service";
 import { logger } from "@utils/logger";
 
@@ -22,6 +22,10 @@ const QUESTION_BANKS: Record<InterviewCategory, string[]> = {
     "Tell me about a time you had a technical disagreement with a senior engineer and how you resolved it.",
     "Describe a complex project that missed a critical deadline. What went wrong and what did you learn?",
   ],
+  hr: [
+    "Walk me through your career goals over the next 2 years and why this role aligns with your preparation.",
+    "Describe a team conflict or high-pressure situation you navigated and what outcome you delivered.",
+  ],
   frontend: [
     "Explain how the React Virtual DOM diffing algorithm works and how React 18 Concurrent Rendering optimizes UI updates.",
     "How would you optimize Web Vitals (LCP, CLS, INP) for a heavy data-rich dashboard?",
@@ -41,33 +45,39 @@ const CATEGORY_KEYWORDS: Record<InterviewCategory, string[]> = {
   system_design_hld: ["redis", "kafka", "load balancer", "sharding", "replication", "cache", "throughput", "latency", "rate limit", "consistency"],
   system_design_lld: ["interface", "inheritance", "polymorphism", "encapsulation", "factory", "singleton", "observer", "strategy"],
   behavioral: ["situation", "task", "action", "result", "metric", "team", "conflict", "impact", "learned", "leadership"],
+  hr: ["situation", "task", "action", "result", "goal", "team", "growth", "ownership", "impact", "communication"],
   frontend: ["virtual dom", "re-render", "memo", "useeffect", "lcp", "cls", "inp", "bundle size", "ssr", "hydration"],
   backend: ["acid", "transaction", "index", "connection pool", "grpc", "rest", "graphql", "pubsub", "middleware"],
   ml: ["embedding", "transformer", "attention", "faiss", "vector", "hallucination", "rag", "fine-tuning", "precision", "recall"],
 };
 
+const TITLES: Record<InterviewCategory, string> = {
+  dsa: "Data Structures & Algorithms Mock Interview",
+  system_design_hld: "High Level System Design Interview",
+  system_design_lld: "Low Level Object-Oriented Design Interview",
+  behavioral: "Behavioral & STAR Leadership Interview",
+  hr: "HR & Career Fit Interview",
+  frontend: "Frontend Architecture & Web Performance Interview",
+  backend: "Backend Engineering & Microservices Interview",
+  ml: "AI / ML Engineering & RAG Systems Interview",
+};
+
 export const interviewService = {
   async startSession(userId: string, category: InterviewCategory): Promise<IInterviewSession> {
-    const questionsText = QUESTION_BANKS[category] || QUESTION_BANKS.backend;
+    if (!Object.prototype.hasOwnProperty.call(QUESTION_BANKS, category)) {
+      throw new BadRequestError(`Unsupported interview category '${category}'`, "INVALID_CATEGORY");
+    }
+
+    const questionsText = QUESTION_BANKS[category];
     const questions = questionsText.map((q, idx) => ({
       questionId: `q_${idx + 1}`,
       questionText: q,
     }));
 
-    const titles: Record<InterviewCategory, string> = {
-      dsa: "Data Structures & Algorithms Mock Interview",
-      system_design_hld: "High Level System Design Interview",
-      system_design_lld: "Low Level Object-Oriented Design Interview",
-      behavioral: "Behavioral & STAR Leadership Interview",
-      frontend: "Frontend Architecture & Web Performance Interview",
-      backend: "Backend Engineering & Microservices Interview",
-      ml: "AI / ML Engineering & RAG Systems Interview",
-    };
-
     return InterviewSession.create({
       userId,
       category,
-      title: titles[category],
+      title: TITLES[category],
       status: "in_progress",
       questions,
     });
@@ -77,19 +87,19 @@ export const interviewService = {
     const session = await InterviewSession.findOne({ _id: sessionId, userId });
     if (!session) throw new NotFoundError("Interview session not found");
 
-    const qItem = session.questions.find(q => q.questionId === questionId);
+    const qItem = session.questions.find((q) => q.questionId === questionId);
     if (!qItem) throw new NotFoundError("Question not found in this session");
 
     qItem.userAnswer = answerText;
 
-    let itemScore = 75;
-    let feedback = {
-      technicalAccuracy: 75,
-      communicationClarity: 80,
-      solutionEfficiency: 75,
-      starFrameworkScore: 75,
-      strengths: ["Clear technical reasoning provided."],
-      improvements: ["Elaborate on edge cases and complexity trade-offs."],
+    let itemScore = 0;
+    let feedback: {
+      technicalAccuracy: number;
+      communicationClarity: number;
+      solutionEfficiency: number;
+      starFrameworkScore: number;
+      strengths: string[];
+      improvements: string[];
     };
 
     try {
@@ -99,46 +109,70 @@ export const interviewService = {
         qItem.questionText,
         answerText
       );
-      if (aiEval) {
-        itemScore = aiEval.overall_score;
+      if (!aiEval) throw new Error("Empty evaluation payload");
+      itemScore = aiEval.overall_score;
+      feedback = {
+        technicalAccuracy: aiEval.technical_correctness,
+        communicationClarity: aiEval.communication_clarity,
+        solutionEfficiency: aiEval.complexity_and_efficiency,
+        starFrameworkScore: aiEval.tradeoff_analysis,
+        strengths: aiEval.correct_concepts.length > 0 ? aiEval.correct_concepts : ["Addressed prompt requirements."],
+        improvements: aiEval.actionable_improvements.length > 0 ? aiEval.actionable_improvements : ["Consider deeper trade-offs and edge cases."],
+      };
+    } catch (err) {
+      logger.warn({ msg: "AI interview evaluation service call failed; using deterministic rubric fallback", err });
+      const textLower = answerText.toLowerCase();
+      const wordCount = answerText.trim().split(/\s+/).filter(Boolean).length;
+      const keywords = CATEGORY_KEYWORDS[session.category] || CATEGORY_KEYWORDS.backend;
+      const matched = keywords.filter((kw) => textLower.includes(kw));
+      const isBehavioral = session.category === "behavioral" || session.category === "hr";
+      const hasComplexity = !isBehavioral && /\bo\([1nlogk\^]+\)|\btime complexity|\bspace complexity/i.test(answerText);
+
+      if (wordCount < 8) {
+        itemScore = 15;
         feedback = {
-          technicalAccuracy: aiEval.technical_correctness,
-          communicationClarity: aiEval.communication_clarity,
-          solutionEfficiency: aiEval.complexity_and_efficiency,
-          starFrameworkScore: aiEval.tradeoff_analysis,
-          strengths: aiEval.correct_concepts.length > 0 ? aiEval.correct_concepts : ["Addressed prompt requirements."],
-          improvements: aiEval.actionable_improvements.length > 0 ? aiEval.actionable_improvements : ["Consider further runtime optimizations."],
+          technicalAccuracy: 15,
+          communicationClarity: 20,
+          solutionEfficiency: 15,
+          starFrameworkScore: 15,
+          strengths: [],
+          improvements: [
+            "Response is too brief to evaluate; provide a full structured explanation with concrete details.",
+          ],
+        };
+      } else {
+        const kwRatio = matched.length / Math.max(1, keywords.length);
+        const tech = Math.min(92, Math.round(kwRatio * 65 + 25));
+        const clarity = wordCount >= 40 ? 82 : wordCount >= 20 ? 68 : 50;
+        const eff = isBehavioral ? clarity : hasComplexity ? 85 : 50;
+        itemScore = Math.round(tech * 0.45 + clarity * 0.25 + eff * 0.30);
+        feedback = {
+          technicalAccuracy: tech,
+          communicationClarity: clarity,
+          solutionEfficiency: eff,
+          starFrameworkScore: isBehavioral ? Math.min(90, Math.round(kwRatio * 60 + 30)) : eff,
+          strengths: matched.length > 0 ? [`Covered relevant concepts: ${matched.slice(0, 4).join(", ")}`] : ["Submitted structured response."],
+          improvements: isBehavioral
+            ? ["Use explicit Situation, Task, Action, and measurable Result (STAR) structure."]
+            : !hasComplexity
+              ? ["Include explicit time/space complexity and scalability trade-offs."]
+              : ["Discuss failure modes, edge cases, and monitoring."],
         };
       }
-    } catch (err) {
-      logger.warn({ msg: "AI interview evaluation service call failed, using deterministic evaluation", err });
-      const textLower = answerText.toLowerCase();
-      const wordCount = answerText.trim().split(/\s+/).length;
-      const keywords = CATEGORY_KEYWORDS[session.category] || CATEGORY_KEYWORDS.backend;
-      const matched = keywords.filter(kw => textLower.includes(kw));
-      const hasComplexity = /\bo\([1nlogk\^]+\)|\btime complexity/i.test(answerText);
-
-      itemScore = Math.min(95, Math.max(45, Math.round((matched.length / Math.max(1, keywords.length)) * 50 + (hasComplexity ? 30 : 15) + (wordCount > 30 ? 15 : 5))));
-      feedback = {
-        technicalAccuracy: Math.min(95, Math.round((matched.length / Math.max(1, keywords.length)) * 60 + 35)),
-        communicationClarity: wordCount >= 30 ? 88 : 65,
-        solutionEfficiency: hasComplexity ? 85 : 60,
-        starFrameworkScore: session.category === "behavioral" ? 80 : 70,
-        strengths: matched.length > 0 ? [`Addressed domain technical concepts: ${matched.slice(0, 3).join(", ")}`] : ["Response submitted."],
-        improvements: !hasComplexity ? ["State Big-O Time & Space complexity."] : ["Elaborate on failure modes."],
-      };
     }
 
     qItem.score = itemScore;
     qItem.feedback = feedback;
 
-    // Calculate overall session score when all questions answered
-    const answeredCount = session.questions.filter(q => q.score !== undefined).length;
+    const answeredCount = session.questions.filter((q) => q.score !== undefined).length;
     if (answeredCount === session.questions.length) {
       session.status = "completed";
       const total = session.questions.reduce((sum, q) => sum + (q.score || 0), 0);
       session.overallScore = Math.round(total / session.questions.length);
-      session.summaryFeedback = `Completed interview evaluation with an overall readiness score of ${session.overallScore}%. Key strength: technical vocabulary depth. Area for growth: include explicit Big-O trade-off analysis.`;
+      const isBehavioral = session.category === "behavioral" || session.category === "hr";
+      session.summaryFeedback = isBehavioral
+        ? `Completed ${session.title} with an overall score of ${session.overallScore}%. Focus on clear STAR framing and measurable outcomes.`
+        : `Completed ${session.title} with an overall score of ${session.overallScore}%. Review per-question strengths, complexity trade-offs, and missed concepts.`;
     }
 
     await session.save();

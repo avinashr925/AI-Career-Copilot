@@ -1,7 +1,9 @@
 import { Request, Response } from "express";
-import { Readable } from "stream";
+import { Readable, Transform } from "stream";
 import { aiClientService } from "@modules/ai/aiClient.service";
 import { resumeService } from "@modules/resume/resume.service";
+import { User } from "@modules/auth/models/User.model";
+import { JobApplication } from "@modules/job-tracker/models/JobApplication.model";
 import { createCircuitBreaker } from "@utils/circuitBreaker";
 import { recordTokenUsage } from "@middleware/llmQuota";
 import { logger } from "@utils/logger";
@@ -24,13 +26,33 @@ const agentStreamBreaker = createCircuitBreaker(
 
 async function loadCandidateProfile(userId: string): Promise<any | null> {
   try {
-    const resume = await resumeService.getPrimaryResume(userId);
+    const [user, resume] = await Promise.all([
+      User.findById(userId).lean(),
+      resumeService.getPrimaryResume(userId).catch(() => null),
+    ]);
+    const onboarding = user?.onboarding;
+    const preferredRoles = onboarding?.preferredRoles?.length
+      ? onboarding.preferredRoles
+      : onboarding?.targetRole
+        ? [onboarding.targetRole]
+        : [];
+    const experienceLevel =
+      onboarding?.experienceLevel === "student"
+        ? "internship"
+        : onboarding?.experienceLevel === "professional"
+          ? "mid"
+          : "entry";
+
     if (resume && resume.parsedSections) {
       return {
-        contact: resume.parsedSections.contactInfo,
-        summary: resume.parsedSections.summary || "",
-        skills: resume.parsedSections.skills.map(s => ({ raw_name: s, canonical_name: s, category: "Technical" })),
-        experience: resume.parsedSections.experience.map(e => ({
+        contact: resume.parsedSections.contactInfo || { name: user?.name || "Candidate", email: user?.email },
+        summary: resume.parsedSections.summary || onboarding?.careerGoals || "",
+        skills: (resume.parsedSections.skills || []).map((s) => ({
+          raw_name: s,
+          canonical_name: s,
+          category: "Technical",
+        })),
+        experience: (resume.parsedSections.experience || []).map((e) => ({
           title: e.title,
           company: e.company,
           start_date: e.startDate,
@@ -40,12 +62,31 @@ async function loadCandidateProfile(userId: string): Promise<any | null> {
           technologies_used: [],
           quantified_impact: [],
         })),
-        education: resume.parsedSections.education,
+        education: resume.parsedSections.education || [],
         projects: resume.parsedSections.projects || [],
-        preferred_roles: ["Backend Engineer", "Software Engineer"],
-        experience_level: "entry",
-        years_of_experience: 1.0,
+        preferred_roles: preferredRoles,
+        experience_level: experienceLevel,
+        years_of_experience: (resume.parsedSections.experience || []).length > 0
+          ? Math.max(0.5, (resume.parsedSections.experience || []).length * 1.0)
+          : 0.0,
       };
+    }
+
+    if (user) {
+      const skills = Array.from(new Set([...(onboarding?.skills || []), ...(onboarding?.programmingLanguages || [])]));
+      if (skills.length > 0 || preferredRoles.length > 0) {
+        return {
+          contact: { name: user.name, email: user.email },
+          summary: onboarding?.careerGoals || "",
+          skills: skills.map((s) => ({ raw_name: s, canonical_name: s, category: "Technical" })),
+          experience: [],
+          education: [],
+          projects: [],
+          preferred_roles: preferredRoles,
+          experience_level: experienceLevel,
+          years_of_experience: 0.0,
+        };
+      }
     }
   } catch {
     // No primary resume yet
@@ -58,7 +99,7 @@ export const agentController = {
     const userId = req.user!.sub;
     const { message, conversation_history } = req.body;
 
-    if (!message || !message.trim()) {
+    if (!message || !String(message).trim()) {
       return res.status(400).json({ success: false, error: { message: "Message cannot be empty" } });
     }
 
@@ -67,7 +108,7 @@ export const agentController = {
       const agentResponse = (await agentChatBreaker.fire(
         message,
         candidateProfile,
-        conversation_history || [],
+        Array.isArray(conversation_history) ? conversation_history : [],
         userId
       )) as any;
       if (agentResponse?.tokens_used) {
@@ -79,7 +120,7 @@ export const agentController = {
       const isBreakerOpen = agentChatBreaker.opened;
       const clientMessage = isBreakerOpen
         ? "Chat is temporarily unavailable. Our AI services are experiencing intermittent issues; please try again shortly."
-        : (err.message || "Failed to communicate with AI agent");
+        : "Failed to communicate with AI agent";
       return res.status(503).json({
         success: false,
         error: {
@@ -94,7 +135,7 @@ export const agentController = {
     const userId = req.user!.sub;
     const { message, conversation_history } = req.body;
 
-    if (!message || !message.trim()) {
+    if (!message || !String(message).trim()) {
       return res.status(400).json({ success: false, error: { message: "Message cannot be empty" } });
     }
 
@@ -113,7 +154,7 @@ export const agentController = {
       const upstream = (await agentStreamBreaker.fire(
         message,
         candidateProfile,
-        conversation_history || [],
+        Array.isArray(conversation_history) ? conversation_history : [],
         userId
       )) as any;
 
@@ -125,15 +166,42 @@ export const agentController = {
         res.end();
         return;
       }
+
+      // Inspect SSE frames passing through to record real token consumption from the `done` event
+      let sseTail = "";
+      const tokenMeter = new Transform({
+        transform(chunk, _encoding, callback) {
+          try {
+            sseTail += chunk.toString("utf-8");
+            const frames = sseTail.split("\n\n");
+            sseTail = frames.pop() || "";
+            for (const frame of frames) {
+              if (frame.includes("event: done")) {
+                const match = frame.match(/data:\s*(.+)/);
+                if (match) {
+                  const parsed = JSON.parse(match[1]);
+                  if (typeof parsed?.tokens_used === "number" && parsed.tokens_used > 0) {
+                    void recordTokenUsage(userId, parsed.tokens_used);
+                  }
+                }
+              }
+            }
+          } catch {
+            // Never disrupt streaming on telemetry parse
+          }
+          callback(null, chunk);
+        },
+      });
+
       const nodeStream = Readable.fromWeb(upstream.body as any);
-      nodeStream.pipe(res);
+      nodeStream.pipe(tokenMeter).pipe(res);
     } catch (err: any) {
       logger.error({ msg: "Agent stream failed", err });
       if (!res.headersSent) {
         const isBreakerOpen = agentStreamBreaker.opened;
         const clientMessage = isBreakerOpen
           ? "Chat is temporarily unavailable. Our AI services are experiencing intermittent issues; please try again shortly."
-          : (err.message || "Failed to stream agent response");
+          : "Failed to stream agent response";
         res.status(503).json({
           success: false,
           error: {
@@ -147,19 +215,80 @@ export const agentController = {
     }
   },
 
+  async confirmAction(req: Request, res: Response) {
+    const userId = req.user!.sub;
+    const { confirmation_token, approve = true } = req.body;
+    if (!confirmation_token || typeof confirmation_token !== "string") {
+      return res.status(400).json({
+        success: false,
+        error: { code: "INVALID_INPUT", message: "confirmation_token is required" },
+      });
+    }
+
+    try {
+      const result = await aiClientService.confirmAgentAction(userId, confirmation_token, Boolean(approve));
+
+      // Mirror approved save_job / update_application_status into MongoDB JobApplication tracker
+      if (approve && result?.status === "saved") {
+        const d = result.details || {};
+        const existing = await JobApplication.findOne({
+          userId,
+          company: d.company,
+          role: d.title,
+        });
+        if (!existing && d.company && d.title) {
+          await JobApplication.create({
+            userId,
+            company: d.company,
+            role: d.title,
+            location: d.location || undefined,
+            applicationUrl: d.application_url || undefined,
+            status: "wishlist",
+            notes: `Saved via AI Copilot (Job ID: ${result.job_id})`,
+            timeline: [{ status: "wishlist", date: new Date(), notes: "Saved via AI Copilot" }],
+          });
+        }
+      } else if (approve && result?.status === "updated") {
+        const d = result.details || {};
+        const targetStatus = d.new_pipeline_status;
+        if (d.company && d.title && targetStatus) {
+          const existing = await JobApplication.findOne({ userId, company: d.company, role: d.title });
+          if (existing) {
+            existing.status = targetStatus;
+            existing.timeline.push({ status: targetStatus, date: new Date(), notes: "Updated via AI Copilot" });
+            await existing.save();
+          } else {
+            await JobApplication.create({
+              userId,
+              company: d.company,
+              role: d.title,
+              location: d.location || undefined,
+              applicationUrl: d.application_url || undefined,
+              status: targetStatus,
+              notes: `Tracked via AI Copilot (Job ID: ${result.job_id})`,
+              timeline: [{ status: targetStatus, date: new Date(), notes: "Created via AI Copilot" }],
+            });
+          }
+        }
+      }
+
+      return res.status(200).json({ success: true, data: result });
+    } catch (err: any) {
+      logger.warn({ msg: "Agent confirmation failed", err: err.message, userId });
+      return res.status(400).json({
+        success: false,
+        error: { code: "CONFIRMATION_FAILED", message: err.message || "Confirmation failed" },
+      });
+    }
+  },
+
   async getTools(_req: Request, res: Response) {
     try {
-      const resData = await fetch(`${aiClientService.baseUrl}/api/v1/agent/tools`, {
-        headers: { ...aiClientService.authHeaders() },
-      });
-      if (!resData.ok) {
-        return res.status(resData.status).json({ success: false, error: { message: `AI service returned ${resData.status}` } });
-      }
-      const data = await resData.json();
+      const data = await aiClientService.getAgentTools();
       return res.status(200).json({ success: true, data });
     } catch (err: any) {
       logger.error({ msg: "Failed to fetch agent tools", err });
-      return res.status(500).json({ success: false, error: { message: err.message } });
+      return res.status(503).json({ success: false, error: { code: "AI_SERVICE_ERROR", message: "Unable to fetch tools" } });
     }
   },
 
@@ -169,7 +298,11 @@ export const agentController = {
   },
 
   async deleteMemory(req: Request, res: Response) {
-    const data = await aiClientService.deleteMemory(req.user!.sub, req.params.memoryId);
-    return res.status(200).json({ success: true, data });
+    try {
+      const data = await aiClientService.deleteMemory(req.user!.sub, req.params.memoryId);
+      return res.status(200).json({ success: true, data });
+    } catch (err: any) {
+      return res.status(400).json({ success: false, error: { code: "DELETE_MEMORY_FAILED", message: err.message } });
+    }
   },
 };

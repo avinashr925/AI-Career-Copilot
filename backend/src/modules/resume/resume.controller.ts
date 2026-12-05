@@ -1,5 +1,6 @@
 import { Request, Response } from "express";
 import { resumeService } from "./resume.service";
+import { safeContentDisposition } from "@modules/profile/upload/fileSignature";
 
 export const resumeController = {
   async upload(req: Request, res: Response) {
@@ -37,7 +38,7 @@ export const resumeController = {
   async download(req: Request, res: Response) {
     const { stream, meta } = await resumeService.downloadResumeStream(req.user!.sub, req.params.id);
     res.setHeader("Content-Type", meta.mimeType);
-    res.setHeader("Content-Disposition", `attachment; filename="${meta.originalName}"`);
+    res.setHeader("Content-Disposition", safeContentDisposition(meta.originalName));
     stream.pipe(res);
   },
 
@@ -62,6 +63,15 @@ export const resumeController = {
 
   async getAnalytics(req: Request, res: Response) {
     const data = await resumeService.getResumeAnalytics(req.user!.sub);
+    res.status(200).json({ success: true, data });
+  },
+
+  async tailor(req: Request, res: Response) {
+    const { jobId } = req.body;
+    if (!jobId || typeof jobId !== "string") {
+      return res.status(400).json({ success: false, error: { code: "INVALID_INPUT", message: "jobId is required" } });
+    }
+    const data = await resumeService.tailorForJob(req.user!.sub, req.params.id, jobId);
     res.status(200).json({ success: true, data });
   },
 };

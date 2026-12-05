@@ -11,7 +11,8 @@ export const analysisController = {
 
   async getAnalysis(req: Request, res: Response) {
     const { resumeId } = req.params;
-    const analysis = await analysisService.getAnalysisByResumeId(req.user!.sub, resumeId);
+    const targetRole = typeof req.query.targetRole === "string" ? req.query.targetRole : undefined;
+    const analysis = await analysisService.getAnalysisByResumeId(req.user!.sub, resumeId, targetRole);
     res.status(200).json({ success: true, data: { analysis } });
   },
 

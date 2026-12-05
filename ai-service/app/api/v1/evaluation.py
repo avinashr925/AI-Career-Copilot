@@ -1,6 +1,7 @@
 import json
-from fastapi import APIRouter, Query
+from fastapi import APIRouter, Depends, Query
 from app.config import settings
+from app.middleware.auth import require_admin_role
 from app.services.evaluator import evaluator_service
 from app.services.job_ingestion import job_ingestion_service
 
@@ -8,7 +9,10 @@ router = APIRouter(prefix="/evaluation", tags=["Evaluation"])
 
 
 @router.post("/run")
-async def run_evaluation_benchmark(k: int = Query(3, ge=1, le=10)):
+async def run_evaluation_benchmark(
+    k: int = Query(3, ge=1, le=10),
+    _admin: str = Depends(require_admin_role),
+):
     await job_ingestion_service.seed_initial_jobs()
     return await evaluator_service.run_benchmark_experiment(k=k)
 
@@ -48,7 +52,10 @@ async def get_eval_suite_report():
 
 
 @router.post("/suite/run")
-async def run_eval_suite_endpoint(fast: bool = Query(True)):
+async def run_eval_suite_endpoint(
+    fast: bool = Query(True),
+    _admin: str = Depends(require_admin_role),
+):
     from evals.runner import run_full_eval_suite
     report = await run_full_eval_suite(fast=fast)
     return report

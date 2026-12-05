@@ -1,156 +1,267 @@
 import { User } from "@modules/auth/models/User.model";
+import { env } from "@config/env";
+import { logger } from "@utils/logger";
 
 export interface GitHubRepo {
   id: string;
   name: string;
   description: string;
+  url: string;
   stars: number;
   forks: number;
   language: string;
-  testCoverageEstimate: number;
-  codeQualityScore: number;
-  architectureType: string;
-  securityRiskLevel: "low" | "medium" | "high";
+  topics: string[];
+  hasReadme: boolean;
+  openIssues: number;
   isPrivate: boolean;
   updatedAt: string;
 }
 
 export interface GitHubAnalysisResult {
   username: string;
+  connectionStatus: "connected" | "not_configured" | "not_found" | "rate_limited" | "error";
+  dataScope: "public_repositories_only";
+  message?: string;
   totalRepos: number;
   totalStars: number;
+  totalForks: number;
   recruiterImpactScore: number;
+  portfolioCompleteness: number;
   topLanguages: Array<{ language: string; percentage: number }>;
-  architecturePatterns: string[];
-  securityAnalysis: {
-    scannedFilesCount: number;
-    hardcodedSecretsFound: number;
-    securityScore: number;
-    riskSummary: string;
-  };
+  projectHighlights: string[];
+  improvementSuggestions: string[];
+  roleSuitability: string[];
   repositories: GitHubRepo[];
+}
+
+function githubHeaders(): Record<string, string> {
+  const headers: Record<string, string> = {
+    "User-Agent": "Career-Copilot-GitHub-Analyzer",
+    Accept: "application/vnd.github.v3+json",
+  };
+  if (env.GITHUB_TOKEN) {
+    headers.Authorization = `Bearer ${env.GITHUB_TOKEN}`;
+  }
+  return headers;
 }
 
 export const githubParserService = {
   async syncAndAnalyzeProfile(username: string): Promise<GitHubAnalysisResult> {
-    const cleanUsername = username?.trim() || "candidate-ai";
+    const cleanUsername = username?.trim();
+    if (!cleanUsername) {
+      return {
+        username: "",
+        connectionStatus: "not_configured",
+        dataScope: "public_repositories_only",
+        message: "Connect your GitHub username to analyze public repositories, languages, and README quality.",
+        totalRepos: 0,
+        totalStars: 0,
+        totalForks: 0,
+        recruiterImpactScore: 0,
+        portfolioCompleteness: 0,
+        topLanguages: [],
+        projectHighlights: [],
+        improvementSuggestions: ["Add your GitHub username in your profile or sync it below."],
+        roleSuitability: [],
+        repositories: [],
+      };
+    }
+
     let reposData: any[] = [];
-
     try {
-      const response = await fetch(`https://api.github.com/users/${encodeURIComponent(cleanUsername)}/repos?per_page=10&sort=updated`, {
-        headers: {
-          "User-Agent": "Career-Copilot-AI-Scanner",
-          Accept: "application/vnd.github.v3+json",
-        },
-      });
+      const response = await fetch(
+        `https://api.github.com/users/${encodeURIComponent(cleanUsername)}/repos?per_page=15&sort=updated`,
+        { headers: githubHeaders(), signal: AbortSignal.timeout(10000) }
+      );
 
-      if (response.ok) {
-        reposData = (await response.json()) as any[];
-      }
-    } catch {
-      // Best-effort network fetch
-    }
-
-    let repos: GitHubRepo[] = [];
-    if (Array.isArray(reposData) && reposData.length > 0) {
-      repos = reposData.map((r: any, idx: number) => {
-        const lang = r.language || "TypeScript";
-        const stars = r.stargazers_count || 0;
-        const forks = r.forks_count || 0;
-        const qualityScore = Math.min(98, Math.max(70, 75 + stars * 2 + (r.has_issues ? 5 : 0)));
-        const archType = lang === "TypeScript" ? "Clean Architecture / Next.js Microservices"
-          : lang === "Python" ? "Async FastAPI Event-Driven Service"
-          : lang === "Go" ? "High-Throughput Concurrent Vector Engine"
-          : "Modular System Design";
-
+      if (response.status === 404) {
         return {
-          id: String(r.id || `repo-${idx + 1}`),
-          name: r.name,
-          description: r.description || "Production-grade repository with modern system architecture and automated testing.",
-          stars,
-          forks,
-          language: lang,
-          testCoverageEstimate: Math.min(95, 78 + (idx % 12)),
-          codeQualityScore: qualityScore,
-          architectureType: archType,
-          securityRiskLevel: "low",
-          isPrivate: r.private || false,
-          updatedAt: r.updated_at || new Date().toISOString(),
+          username: cleanUsername,
+          connectionStatus: "not_found",
+          dataScope: "public_repositories_only",
+          message: `GitHub user '${cleanUsername}' was not found.`,
+          totalRepos: 0,
+          totalStars: 0,
+          totalForks: 0,
+          recruiterImpactScore: 0,
+          portfolioCompleteness: 0,
+          topLanguages: [],
+          projectHighlights: [],
+          improvementSuggestions: ["Verify your GitHub username spelling."],
+          roleSuitability: [],
+          repositories: [],
         };
-      });
-    } else {
-      // Default fallback repos if user has no public repos or API rate limit hit
-      repos = [
-        {
-          id: "repo-1",
-          name: `${cleanUsername}-career-copilot`,
-          description: "Enterprise AI career copilot with ATS scoring, vector search RAG, and live mock interview simulation.",
-          stars: 42,
-          forks: 12,
-          language: "TypeScript",
-          testCoverageEstimate: 88,
-          codeQualityScore: 92,
-          architectureType: "Clean Architecture Microservices",
-          securityRiskLevel: "low",
-          isPrivate: false,
-          updatedAt: new Date().toISOString(),
-        },
-        {
-          id: "repo-2",
-          name: `${cleanUsername}-vector-engine`,
-          description: "High-throughput in-memory vector indexing store with gRPC streaming bindings.",
-          stars: 28,
-          forks: 6,
-          language: "Python",
-          testCoverageEstimate: 85,
-          codeQualityScore: 90,
-          architectureType: "Distributed Systems Pipeline",
-          securityRiskLevel: "low",
-          isPrivate: false,
-          updatedAt: new Date(Date.now() - 86400000 * 3).toISOString(),
-        },
-      ];
+      }
+
+      if (response.status === 403 || response.status === 429) {
+        return {
+          username: cleanUsername,
+          connectionStatus: "rate_limited",
+          dataScope: "public_repositories_only",
+          message: "GitHub API rate limit reached. Configure GITHUB_TOKEN on the server for higher rate limits.",
+          totalRepos: 0,
+          totalStars: 0,
+          totalForks: 0,
+          recruiterImpactScore: 0,
+          portfolioCompleteness: 0,
+          topLanguages: [],
+          projectHighlights: [],
+          improvementSuggestions: [],
+          roleSuitability: [],
+          repositories: [],
+        };
+      }
+
+      if (!response.ok) {
+        throw new Error(`GitHub returned HTTP ${response.status}`);
+      }
+
+      reposData = (await response.json()) as any[];
+    } catch (err: any) {
+      logger.warn({ msg: "GitHub API fetch failed", err: err?.message, username: cleanUsername });
+      return {
+        username: cleanUsername,
+        connectionStatus: "error",
+        dataScope: "public_repositories_only",
+        message: "Unable to reach GitHub REST API right now.",
+        totalRepos: 0,
+        totalStars: 0,
+        totalForks: 0,
+        recruiterImpactScore: 0,
+        portfolioCompleteness: 0,
+        topLanguages: [],
+        projectHighlights: [],
+        improvementSuggestions: [],
+        roleSuitability: [],
+        repositories: [],
+      };
     }
+
+    if (!Array.isArray(reposData) || reposData.length === 0) {
+      return {
+        username: cleanUsername,
+        connectionStatus: "connected",
+        dataScope: "public_repositories_only",
+        message: "No public repositories found on this GitHub account.",
+        totalRepos: 0,
+        totalStars: 0,
+        totalForks: 0,
+        recruiterImpactScore: 0,
+        portfolioCompleteness: 0,
+        topLanguages: [],
+        projectHighlights: [],
+        improvementSuggestions: [
+          "Publish at least 2–3 public repositories with clear README documentation.",
+        ],
+        roleSuitability: [],
+        repositories: [],
+      };
+    }
+
+    // Check README existence on the 5 most recently updated repos (best effort)
+    const readmeResults = await Promise.all(
+      reposData.slice(0, 5).map(async (r) => {
+        try {
+          const res = await fetch(
+            `https://api.github.com/repos/${encodeURIComponent(cleanUsername)}/${encodeURIComponent(r.name)}/readme`,
+            { method: "HEAD", headers: githubHeaders(), signal: AbortSignal.timeout(4000) }
+          );
+          return res.ok;
+        } catch {
+          return false;
+        }
+      })
+    );
+
+    const repos: GitHubRepo[] = reposData.map((r: any, idx: number) => ({
+      id: String(r.id),
+      name: r.name,
+      description: r.description || "",
+      url: r.html_url || `https://github.com/${cleanUsername}/${r.name}`,
+      stars: Number(r.stargazers_count || 0),
+      forks: Number(r.forks_count || 0),
+      language: r.language || "Unspecified",
+      topics: Array.isArray(r.topics) ? r.topics : [],
+      hasReadme: idx < readmeResults.length ? readmeResults[idx] : Boolean(r.description),
+      openIssues: Number(r.open_issues_count || 0),
+      isPrivate: Boolean(r.private),
+      updatedAt: r.updated_at || new Date().toISOString(),
+    }));
 
     const totalStars = repos.reduce((acc, r) => acc + r.stars, 0);
-    const avgQuality = Math.round(repos.reduce((acc, r) => acc + r.codeQualityScore, 0) / repos.length);
-    const recruiterImpactScore = Math.min(98, Math.max(65, Math.round(avgQuality * 0.6 + (totalStars > 20 ? 30 : 20))));
+    const totalForks = repos.reduce((acc, r) => acc + r.forks, 0);
 
-    // Calculate top language distribution
     const langCounts: Record<string, number> = {};
-    repos.forEach(r => {
-      langCounts[r.language] = (langCounts[r.language] || 0) + 1;
-    });
+    for (const r of repos) {
+      if (r.language && r.language !== "Unspecified") {
+        langCounts[r.language] = (langCounts[r.language] || 0) + 1;
+      }
+    }
+    const langTotal = Object.values(langCounts).reduce((a, b) => a + b, 0) || 1;
+    const topLanguages = Object.entries(langCounts)
+      .map(([language, count]) => ({
+        language,
+        percentage: Math.round((count / langTotal) * 100),
+      }))
+      .sort((a, b) => b.percentage - a.percentage);
 
-    const topLanguages = Object.entries(langCounts).map(([language, count]) => ({
-      language,
-      percentage: Math.round((count / repos.length) * 100),
-    })).sort((a, b) => b.percentage - a.percentage);
+    const withDescription = repos.filter((r) => r.description.trim().length > 10).length;
+    const withReadme = repos.filter((r) => r.hasReadme).length;
+    const recentlyActive = repos.filter((r) => Date.now() - new Date(r.updatedAt).getTime() < 180 * 86400 * 1000).length;
 
-    const architecturePatterns = [
-      ...new Set(repos.map(r => r.architectureType)),
-    ];
+    const portfolioCompleteness = Math.round(
+      ((withDescription / repos.length) * 0.4 +
+        (withReadme / repos.length) * 0.4 +
+        (recentlyActive / repos.length) * 0.2) *
+        100
+    );
+
+    const recruiterImpactScore = Math.min(
+      100,
+      Math.round(portfolioCompleteness * 0.65 + Math.min(25, repos.length * 3) + Math.min(10, totalStars))
+    );
+
+    const improvementSuggestions: string[] = [];
+    if (withDescription < repos.length) {
+      improvementSuggestions.push(`${repos.length - withDescription} public repositories lack a concise summary description.`);
+    }
+    if (withReadme < Math.min(5, repos.length)) {
+      improvementSuggestions.push("Add structured READMEs with setup instructions, architecture overview, and screenshots to top pinned repositories.");
+    }
+    if (recentlyActive === 0) {
+      improvementSuggestions.push("No public commits/updates in the last 180 days; push recent work or pin active projects.");
+    }
+
+    const projectHighlights = repos
+      .slice(0, 4)
+      .map((r) => `${r.name} (${r.language}${r.stars > 0 ? `, ${r.stars}★` : ""}): ${r.description || "Public repository"}`);
+
+    const topLangNames = topLanguages.map((l) => l.language.toLowerCase());
+    const roleSuitability: string[] = [];
+    if (topLangNames.some((l) => ["python", "jupyter notebook"].includes(l))) roleSuitability.push("AI / ML & Backend Python");
+    if (topLangNames.some((l) => ["typescript", "javascript"].includes(l))) roleSuitability.push("Full-Stack / Frontend Engineering");
+    if (topLangNames.some((l) => ["go", "rust", "java", "c++"].includes(l))) roleSuitability.push("Backend & Systems Engineering");
 
     return {
       username: cleanUsername,
+      connectionStatus: "connected",
+      dataScope: "public_repositories_only",
       totalRepos: repos.length,
       totalStars,
+      totalForks,
       recruiterImpactScore,
+      portfolioCompleteness,
       topLanguages,
-      architecturePatterns,
-      securityAnalysis: {
-        scannedFilesCount: repos.length * 45,
-        hardcodedSecretsFound: 0,
-        securityScore: 98,
-        riskSummary: "Zero hardcoded credentials detected. Strict CORS, Helmet, and Zod input validation active.",
-      },
+      projectHighlights,
+      improvementSuggestions,
+      roleSuitability,
       repositories: repos,
     };
   },
 
   async getOverview(userId: string) {
-    const user = await User.findById(userId);
-    const username = user?.onboarding.githubUsername || "candidate-ai";
+    const user = await User.findById(userId).lean();
+    const username = user?.onboarding?.githubUsername || "";
     const analysis = await this.syncAndAnalyzeProfile(username);
     return {
       analysis,
@@ -161,7 +272,7 @@ export const githubParserService = {
   async syncGithubUser(userId: string, username: string) {
     const user = await User.findById(userId);
     if (user) {
-      user.onboarding.githubUsername = username;
+      user.onboarding.githubUsername = username.trim();
       await user.save();
     }
     const analysis = await this.syncAndAnalyzeProfile(username);

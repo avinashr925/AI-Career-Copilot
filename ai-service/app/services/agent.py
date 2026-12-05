@@ -93,13 +93,17 @@ class LLMAgentOrchestrator:
     ) -> List[Dict[str, Any]]:
         msgs: List[Dict[str, Any]] = []
         for m in request.conversation_history:
-            msgs.append({"role": m.role, "content": m.content})
+            if m.role in ("user", "assistant"):
+                msgs.append({"role": m.role, "content": m.content})
         msgs = memory_service.compact_history(msgs, max_turns=12)
 
         context_parts: List[str] = []
         if recalled_memories:
             mem_lines = "\n".join(f"- [{m['kind']}] {m['content']}" for m in recalled_memories)
-            context_parts.append(f"Relevant remembered preferences:\n{mem_lines}")
+            context_parts.append(
+                "Relevant remembered preferences:\n"
+                + delimit_untrusted("untrusted_memory_data", mem_lines)
+            )
         if request.candidate_profile:
             profile_summary = json.dumps(
                 {
@@ -128,7 +132,7 @@ class LLMAgentOrchestrator:
             yield _sse("done", {"tokens_used": 0, "iteration_count": 0})
             return
 
-        candidate_id = request.candidate_id or "anonymous"
+        candidate_id = (request.candidate_id or "").strip() or f"ephemeral_{uuid.uuid4().hex}"
         executor = ValidatedToolExecutor(
             candidate_id=candidate_id,
             candidate_profile=request.candidate_profile,
@@ -209,6 +213,18 @@ class LLMAgentOrchestrator:
 
                     if result.get("confirm_required"):
                         yield _sse("confirm_required", result)
+                        confirm_msg = result.get("message") or "Please confirm this action before I proceed."
+                        yield _sse("token", {"text": f"\n\n{confirm_msg}"})
+                        for cit in executor.citations:
+                            yield _sse("citation", cit)
+                        yield _sse("done", {
+                            "tokens_used": total_tokens,
+                            "iteration_count": iterations,
+                            "prompt_version": PROMPT_VERSION,
+                            "retrieved_job_ids": sorted(executor.retrieved_job_ids),
+                            "awaiting_confirmation": True,
+                        })
+                        return
 
                     messages.append({
                         "role": "user",
@@ -246,7 +262,7 @@ class LLMAgentOrchestrator:
                 tokens_used=0,
             )
 
-        candidate_id = request.candidate_id or "anonymous"
+        candidate_id = (request.candidate_id or "").strip() or f"ephemeral_{uuid.uuid4().hex}"
         executor = ValidatedToolExecutor(
             candidate_id=candidate_id,
             candidate_profile=request.candidate_profile,
@@ -262,23 +278,32 @@ class LLMAgentOrchestrator:
         messages = self._build_initial_messages(request, recalled)
         seen_signatures: set[str] = set()
         tools_executed: List[ToolResult] = []
+        pending_confirmations: List[Dict[str, Any]] = []
         total_tokens = 0
         iterations = 0
         final_text = ""
         start_time = time.monotonic()
 
         for iteration in range(1, MAX_ITERATIONS + 1):
-            if time.monotonic() - start_time > WALL_CLOCK_TIMEOUT_SEC or total_tokens >= MAX_SESSION_TOKENS:
+            remaining = WALL_CLOCK_TIMEOUT_SEC - (time.monotonic() - start_time)
+            if remaining <= 0 or total_tokens >= MAX_SESSION_TOKENS:
                 final_text = final_text or "I could not complete this within the execution budget."
                 break
 
             iterations = iteration
-            resp = await llm_client.complete(
-                messages,
-                system_prompt=system_prompt,
-                tools=tool_defs,
-                prompt_version=PROMPT_VERSION,
-            )
+            try:
+                resp = await asyncio.wait_for(
+                    llm_client.complete(
+                        messages,
+                        system_prompt=system_prompt,
+                        tools=tool_defs,
+                        prompt_version=PROMPT_VERSION,
+                    ),
+                    timeout=remaining,
+                )
+            except asyncio.TimeoutError:
+                final_text = final_text or "I could not complete this within the execution time limit."
+                break
             total_tokens += resp.token_in + resp.token_out
 
             if not resp.tool_calls:
@@ -286,6 +311,7 @@ class LLMAgentOrchestrator:
                 break
 
             messages.append({"role": "assistant", "content": resp.content or "Calling tools..."})
+            halted_for_confirm = False
             for tc in resp.tool_calls:
                 if len(tools_executed) >= MAX_TOOL_CALLS:
                     break
@@ -308,7 +334,14 @@ class LLMAgentOrchestrator:
                         error=result.get("error"),
                     )
                 )
+                if result.get("confirm_required"):
+                    pending_confirmations.append(result)
+                    final_text = result.get("message") or "Confirmation required before performing this action."
+                    halted_for_confirm = True
+                    break
                 messages.append({"role": "user", "content": f"Tool '{tc.name}' result:\n{json.dumps(result)}"})
+            if halted_for_confirm:
+                break
         else:
             if not final_text:
                 final_text = "I could not complete this within the maximum iteration budget."
@@ -319,6 +352,7 @@ class LLMAgentOrchestrator:
             tools_executed=tools_executed,
             suggested_actions=[],
             references=references,
+            pending_confirmations=pending_confirmations,
             iteration_count=iterations,
             tokens_used=total_tokens,
         )

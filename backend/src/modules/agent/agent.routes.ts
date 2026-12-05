@@ -9,6 +9,7 @@ router.use(requireAuth);
 
 router.post("/chat", llmQuotaMiddleware(), agentController.chat);
 router.post("/chat/stream", llmQuotaMiddleware(), agentController.streamChat);
+router.post("/confirm", agentController.confirmAction);
 router.get("/tools", agentController.getTools);
 router.get("/memories", agentController.listMemories);
 router.delete("/memories/:memoryId", agentController.deleteMemory);

@@ -2,7 +2,7 @@
 
 import { useState, useRef, useEffect } from "react";
 import { usePathname } from "next/navigation";
-import { Search, Bell, Command, User, Sparkles, Sun, Moon, Laptop, Check, ChevronRight } from "lucide-react";
+import { Search, Bell, Command, User, Sun, Moon, Laptop, Check, ChevronRight, Menu } from "lucide-react";
 import { useStore } from "@/store/useStore";
 import { useTheme } from "@/components/ThemeProvider";
 import Link from "next/link";
@@ -20,11 +20,14 @@ const ROUTE_LABELS: Record<string, { section: string; title: string }> = {
   "/settings": { section: "Account", title: "Settings & Security" },
   "/notifications": { section: "Account", title: "Notification Feed" },
   "/admin": { section: "Account", title: "Admin Portal" },
+  "/evals": { section: "AI Tools", title: "Offline AI Evaluation" },
+  "/privacy": { section: "Account", title: "Privacy Policy & GDPR" },
+  "/status": { section: "System", title: "Service Status" },
 };
 
 export function Header() {
   const pathname = usePathname();
-  const { setCommandPaletteOpen, unreadNotificationsCount, user } = useStore();
+  const { setCommandPaletteOpen, setMobileSidebarOpen, unreadNotificationsCount } = useStore();
   const { theme, resolvedTheme, setTheme } = useTheme();
   const [themeDropdownOpen, setThemeDropdownOpen] = useState(false);
   const dropdownRef = useRef<HTMLDivElement>(null);
@@ -43,11 +46,21 @@ export function Header() {
 
   return (
     <header className="h-16 border-b border-slate-200 dark:border-surface-border bg-white/80 dark:bg-surface-card/60 backdrop-blur-md px-6 md:px-8 flex items-center justify-between sticky top-0 z-20 transition-colors">
-      {/* Left: Breadcrumbs */}
-      <div className="flex items-center gap-2 text-xs">
-        <span className="text-slate-400 dark:text-gray-500 font-medium">{breadcrumb.section}</span>
-        <ChevronRight className="w-3.5 h-3.5 text-slate-300 dark:text-gray-600" />
-        <span className="text-slate-900 dark:text-white font-semibold">{breadcrumb.title}</span>
+      {/* Left: Mobile drawer trigger + Breadcrumbs */}
+      <div className="flex items-center gap-3 text-xs">
+        <button
+          type="button"
+          onClick={() => setMobileSidebarOpen(true)}
+          aria-label="Open navigation menu"
+          className="lg:hidden p-2 rounded-xl bg-slate-100 dark:bg-gray-900/80 border border-slate-200 dark:border-surface-border text-slate-600 dark:text-gray-300"
+        >
+          <Menu className="w-4 h-4" />
+        </button>
+        <div className="flex items-center gap-2">
+          <span className="hidden sm:inline text-slate-400 dark:text-gray-500 font-medium">{breadcrumb.section}</span>
+          <ChevronRight className="hidden sm:inline w-3.5 h-3.5 text-slate-300 dark:text-gray-600" />
+          <span className="text-slate-900 dark:text-white font-semibold">{breadcrumb.title}</span>
+        </div>
       </div>
 
       {/* Middle & Right Actions */}
@@ -142,6 +155,7 @@ export function Header() {
         {/* Notifications Button */}
         <Link
           href="/notifications"
+          aria-label="Notifications"
           className="relative p-2 rounded-xl bg-slate-100 dark:bg-gray-900/80 border border-slate-200 dark:border-surface-border text-slate-600 dark:text-gray-400 hover:text-slate-900 dark:hover:text-white hover:border-slate-300 dark:hover:border-gray-700 transition-all"
         >
           <Bell className="w-4 h-4" />
@@ -155,6 +169,7 @@ export function Header() {
         {/* User Profile */}
         <Link
           href="/settings"
+          aria-label="Account settings"
           className="flex items-center gap-2 p-1.5 rounded-xl hover:bg-slate-200/60 dark:hover:bg-gray-800/50 transition-colors"
         >
           <div className="w-7 h-7 rounded-lg bg-indigo-600 flex items-center justify-center font-bold text-white text-xs shadow-sm">

@@ -2,7 +2,7 @@
 
 import { useState, useEffect, useRef } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { apiFetch, getAccessToken } from "@/lib/api";
+import { apiFetch, getAccessToken, getApiBaseUrl, getCsrfToken } from "@/lib/api";
 import {
   Bot,
   Send,
@@ -28,6 +28,7 @@ interface ToolExecution {
 }
 
 interface ConfirmAction {
+  confirmation_token?: string;
   action: string;
   job_id: string;
   title?: string;
@@ -35,6 +36,7 @@ interface ConfirmAction {
   status?: string;
   message: string;
   confirmed?: boolean;
+  cancelled?: boolean;
 }
 
 interface Message {
@@ -53,16 +55,16 @@ interface Message {
   confirm_action?: ConfirmAction;
 }
 
-const API_BASE = process.env.NEXT_PUBLIC_API_URL || "http://localhost:4000/api/v1";
-
 export default function CopilotPage() {
   const queryClient = useQueryClient();
   const [mode, setMode] = useState<"agent" | "rag">("agent");
   const [input, setInput] = useState("");
   const [localMessages, setLocalMessages] = useState<Message[]>([]);
   const [isStreaming, setIsStreaming] = useState(false);
+  const [confirmingId, setConfirmingId] = useState<string | null>(null);
   const [expandedTools, setExpandedTools] = useState<Record<string, boolean>>({});
   const abortRef = useRef<AbortController | null>(null);
+  const hydratedHistoryRef = useRef(false);
 
   const { data: historyData } = useQuery({
     queryKey: ["rag-history"],
@@ -70,17 +72,21 @@ export default function CopilotPage() {
   });
 
   useEffect(() => {
+    if (hydratedHistoryRef.current) return;
     const serverMessages = historyData?.data?.messages;
-    if (Array.isArray(serverMessages) && serverMessages.length > 0 && localMessages.length === 0) {
-      setLocalMessages(
-        serverMessages.map((m: any) => ({
-          id: m.id,
-          sender: m.sender,
-          text: m.text,
-          mode: "rag",
-          sources: m.sources || [],
-        }))
-      );
+    if (Array.isArray(serverMessages)) {
+      hydratedHistoryRef.current = true;
+      if (serverMessages.length > 0 && localMessages.length === 0) {
+        setLocalMessages(
+          serverMessages.map((m: any) => ({
+            id: m.id,
+            sender: m.sender,
+            text: m.text,
+            mode: "rag",
+            sources: m.sources || [],
+          }))
+        );
+      }
     }
   }, [historyData, localMessages.length]);
 
@@ -139,10 +145,12 @@ export default function CopilotPage() {
 
     try {
       const token = getAccessToken();
-      const res = await fetch(`${API_BASE}/agent/chat/stream`, {
+      const csrf = getCsrfToken();
+      const res = await fetch(`${getApiBaseUrl()}/agent/chat/stream`, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
+          ...(csrf ? { "X-CSRF-Token": csrf } : {}),
           ...(token ? { Authorization: `Bearer ${token}` } : {}),
         },
         credentials: "include",
@@ -234,17 +242,57 @@ export default function CopilotPage() {
     }
   };
 
-  const handleConfirmAction = async (msgId: string, action: ConfirmAction) => {
-    setLocalMessages((prev) =>
-      prev.map((m) =>
-        m.id === msgId && m.confirm_action
-          ? { ...m, confirm_action: { ...m.confirm_action, confirmed: true } }
-          : m
-      )
-    );
-    await streamAgentMessage(
-      `Confirmed: execute ${action.action} for job_id=${action.job_id}${action.status ? ` with status=${action.status}` : ""} (confirmed=true).`
-    );
+  const handleConfirmAction = async (msgId: string, action: ConfirmAction, approve: boolean) => {
+    if (!action.confirmation_token) {
+      setLocalMessages((prev) =>
+        prev.map((m) =>
+          m.id === msgId
+            ? { ...m, confirm_action: { ...action, cancelled: true }, text: `${m.text}\n\nConfirmation token missing; please re-request action.` }
+            : m
+        )
+      );
+      return;
+    }
+
+    setConfirmingId(msgId);
+    try {
+      const res = await apiFetch<{ success: boolean; data?: any }>("/agent/confirm", {
+        method: "POST",
+        body: JSON.stringify({
+          confirmation_token: action.confirmation_token,
+          approve,
+        }),
+      });
+      setLocalMessages((prev) =>
+        prev.map((m) =>
+          m.id === msgId && m.confirm_action
+            ? {
+                ...m,
+                confirm_action: {
+                  ...m.confirm_action,
+                  confirmed: approve,
+                  cancelled: !approve,
+                },
+                text: approve
+                  ? `${m.text}\n\nAction confirmed and saved to your Application Tracker.`
+                  : `${m.text}\n\nAction cancelled at your request.`,
+              }
+            : m
+        )
+      );
+      if (approve && res.success) {
+        queryClient.invalidateQueries({ queryKey: ["jobs-tracker"] });
+        queryClient.invalidateQueries({ queryKey: ["dashboard-applications"] });
+      }
+    } catch (err: any) {
+      setLocalMessages((prev) =>
+        prev.map((m) =>
+          m.id === msgId ? { ...m, text: `${m.text}\n\nConfirmation error: ${err?.message || "Failed"}` } : m
+        )
+      );
+    } finally {
+      setConfirmingId(null);
+    }
   };
 
   const isPending = isStreaming || ragMutation.isPending;
@@ -406,18 +454,30 @@ export default function CopilotPage() {
                     </div>
 
                     {/* Confirm Card for Mutating Actions */}
-                    {msg.confirm_action && !msg.confirm_action.confirmed && (
-                      <div className="p-3.5 rounded-xl border border-amber-300 dark:border-amber-700 bg-amber-50 dark:bg-amber-950/30 flex items-center justify-between gap-3">
+                    {msg.confirm_action && !msg.confirm_action.confirmed && !msg.confirm_action.cancelled && (
+                      <div className="p-3.5 rounded-xl border border-amber-300 dark:border-amber-700 bg-amber-50 dark:bg-amber-950/30 flex flex-wrap items-center justify-between gap-3">
                         <div className="text-xs text-amber-900 dark:text-amber-200 flex items-center gap-2">
                           <ShieldCheck className="w-4 h-4 shrink-0" />
                           <span>{msg.confirm_action.message}</span>
                         </div>
-                        <button
-                          onClick={() => handleConfirmAction(msg.id, msg.confirm_action!)}
-                          className="px-3 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-500 text-white text-xs font-semibold shrink-0"
-                        >
-                          Confirm
-                        </button>
+                        <div className="flex items-center gap-2 shrink-0">
+                          <button
+                            type="button"
+                            disabled={confirmingId === msg.id}
+                            onClick={() => handleConfirmAction(msg.id, msg.confirm_action!, false)}
+                            className="px-3 py-1.5 rounded-lg border border-amber-300 dark:border-amber-700 text-amber-900 dark:text-amber-200 text-xs font-semibold"
+                          >
+                            Cancel
+                          </button>
+                          <button
+                            type="button"
+                            disabled={confirmingId === msg.id}
+                            onClick={() => handleConfirmAction(msg.id, msg.confirm_action!, true)}
+                            className="px-3 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-500 text-white text-xs font-semibold"
+                          >
+                            {confirmingId === msg.id ? "Applying..." : "Confirm & Save"}
+                          </button>
+                        </div>
                       </div>
                     )}
 

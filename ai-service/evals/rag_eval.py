@@ -25,7 +25,15 @@ async def run_rag_eval(max_cases: int | None = None) -> Dict[str, Any]:
             source_name=res["source_name"],
         )
 
-    cases = data["cases"][:max_cases] if max_cases else data["cases"]
+    all_cases = data["cases"]
+    if max_cases and max_cases < len(all_cases):
+        answerable = [c for c in all_cases if not c.get("should_abstain")]
+        abstain = [c for c in all_cases if c.get("should_abstain")]
+        target_abstain = min(len(abstain), max(1, round(max_cases * (len(abstain) / len(all_cases))))) if abstain else 0
+        target_answerable = min(len(answerable), max_cases - target_abstain)
+        cases = answerable[:target_answerable] + abstain[:target_abstain]
+    else:
+        cases = all_cases
     hits = 0
     correct = 0
     faithful_scores: List[float] = []

@@ -7,7 +7,7 @@ export const createJobSchema = z.object({
     salary: z.string().trim().max(80).optional(),
     location: z.string().trim().max(150).optional(),
     status: z
-      .enum(["wishlist", "applied", "interview", "rejected", "offer", "accepted", "archived"])
+      .enum(["wishlist", "applied", "oa", "interview", "rejected", "offer", "accepted", "archived"])
       .default("wishlist"),
     applicationUrl: z
       .string()
@@ -35,7 +35,7 @@ export const updateJobSchema = z.object({
     salary: z.string().trim().max(80).optional(),
     location: z.string().trim().max(150).optional(),
     status: z
-      .enum(["wishlist", "applied", "interview", "rejected", "offer", "accepted", "archived"])
+      .enum(["wishlist", "applied", "oa", "interview", "rejected", "offer", "accepted", "archived"])
       .optional(),
     applicationUrl: z
       .string()

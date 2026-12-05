@@ -2,7 +2,7 @@
 
 import { useState, useRef } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { apiFetch } from "@/lib/api";
+import { apiFetch, getAccessToken, getApiBaseUrl } from "@/lib/api";
 import {
   FileText,
   UploadCloud,
@@ -10,18 +10,17 @@ import {
   Trash2,
   Star,
   Eye,
-  Clock,
   Layers,
   Sparkles,
   AlertTriangle,
   Download,
-  GraduationCap,
+  GitCompare,
+  Edit3,
   Briefcase,
-  Wrench,
-  Code,
   Check,
   X,
   FileCheck,
+  Loader2,
 } from "lucide-react";
 
 export default function ResumesPage() {
@@ -35,12 +34,38 @@ export default function ResumesPage() {
   const [dragActive, setDragActive] = useState(false);
   const [inspectResume, setInspectResume] = useState<any | null>(null);
 
+  // Section Editor modal state
+  const [editResume, setEditResume] = useState<any | null>(null);
+  const [editSummary, setEditSummary] = useState("");
+  const [editSkillsText, setEditSkillsText] = useState("");
+  const [editSaving, setEditSaving] = useState(false);
+
+  // Version Compare panel state
+  const [compareA, setCompareA] = useState("");
+  const [compareB, setCompareB] = useState("");
+  const [compareResult, setCompareResult] = useState<any | null>(null);
+  const [comparing, setComparing] = useState(false);
+
+  // Job Tailoring modal state
+  const [tailorResumeItem, setTailorResumeItem] = useState<any | null>(null);
+  const [selectedJobId, setSelectedJobId] = useState("");
+  const [tailoring, setTailoring] = useState(false);
+  const [tailorResult, setTailorResult] = useState<any | null>(null);
+
   // Fetch all user resumes
   const { data, isLoading } = useQuery({
     queryKey: ["user-resumes"],
     queryFn: () => apiFetch<any>("/resumes"),
   });
   const resumes = data?.data?.resumes || [];
+
+  // Fetch real discovered jobs for job-specific resume tailoring
+  const { data: jobsData } = useQuery({
+    queryKey: ["tailor-jobs-list"],
+    queryFn: () => apiFetch<any>("/jobs/discovery?limit=25"),
+    enabled: Boolean(tailorResumeItem),
+  });
+  const discoverJobs = jobsData?.data?.jobs || [];
 
   // Drag and drop handlers
   const handleDrag = (e: React.DragEvent) => {
@@ -102,24 +127,18 @@ export default function ResumesPage() {
       const formData = new FormData();
       formData.append("resume", selectedFile);
 
-      const token = typeof window !== "undefined" ? localStorage.getItem("accessToken") : null;
-      const baseUrl = process.env.NEXT_PUBLIC_API_URL || "http://localhost:4000/api/v1";
-
-      const res = await fetch(`${baseUrl}/resumes/upload`, {
+      const resJson = await apiFetch<any>("/resumes/upload", {
         method: "POST",
-        headers: {
-          ...(token ? { Authorization: `Bearer ${token}` } : {}),
-        },
         body: formData,
+        timeoutMs: 30000,
       });
 
-      const resJson = await res.json();
-
-      if (!res.ok) {
-        throw new Error(resJson?.error?.message || "Resume upload and extraction failed");
+      const created = resJson?.data?.resume;
+      if (created?.status === "ocr_required") {
+        setUploadSuccess(`Uploaded "${selectedFile.name}", but it appears scanned/image-only (OCR required). Upload a text-based PDF/DOCX for automated parsing.`);
+      } else {
+        setUploadSuccess(`Successfully parsed and indexed "${selectedFile.name}"!`);
       }
-
-      setUploadSuccess(`Successfully parsed and indexed "${selectedFile.name}"!`);
       setSelectedFile(null);
       if (fileInputRef.current) fileInputRef.current.value = "";
       queryClient.invalidateQueries({ queryKey: ["user-resumes"] });
@@ -128,6 +147,98 @@ export default function ResumesPage() {
       setUploadError(err.message || "Failed to process resume document.");
     } finally {
       setIsUploading(false);
+    }
+  };
+
+  const handleDownload = async (resItem: any) => {
+    try {
+      const token = getAccessToken();
+      const res = await fetch(`${getApiBaseUrl()}/resumes/${resItem._id}/download`, {
+        credentials: "include",
+        headers: token ? { Authorization: `Bearer ${token}` } : {},
+      });
+      if (!res.ok) throw new Error("Download failed");
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = resItem.fileMeta?.originalName || `resume-v${resItem.version}.pdf`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+    } catch (err: any) {
+      setUploadError(err.message || "Failed to download resume");
+    }
+  };
+
+  const openSectionEditor = (resItem: any) => {
+    setEditResume(resItem);
+    setEditSummary(resItem.parsedSections?.summary || "");
+    setEditSkillsText((resItem.parsedSections?.skills || []).join(", "));
+  };
+
+  const handleSaveSections = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editResume) return;
+    setEditSaving(true);
+    setUploadError(null);
+    try {
+      const skillsArray = editSkillsText
+        .split(",")
+        .map((s) => s.trim())
+        .filter(Boolean);
+      await apiFetch(`/resumes/${editResume._id}/sections`, {
+        method: "PATCH",
+        body: JSON.stringify({
+          summary: editSummary,
+          skills: skillsArray,
+        }),
+      });
+      setEditResume(null);
+      setUploadSuccess("Resume sections updated and re-indexed.");
+      queryClient.invalidateQueries({ queryKey: ["user-resumes"] });
+      queryClient.invalidateQueries({ queryKey: ["primary-resume"] });
+    } catch (err: any) {
+      setUploadError(err.message || "Failed to save resume sections");
+    } finally {
+      setEditSaving(false);
+    }
+  };
+
+  const handleCompare = async () => {
+    if (!compareA || !compareB || compareA === compareB) return;
+    setComparing(true);
+    setUploadError(null);
+    try {
+      const res = await apiFetch<any>("/resumes/compare", {
+        method: "POST",
+        body: JSON.stringify({ versionAId: compareA, versionBId: compareB }),
+      });
+      setCompareResult(res?.data?.comparison || null);
+    } catch (err: any) {
+      setUploadError(err.message || "Version comparison failed");
+    } finally {
+      setComparing(false);
+    }
+  };
+
+  const handleRunTailor = async () => {
+    if (!tailorResumeItem || !selectedJobId) return;
+    setTailoring(true);
+    setTailorResult(null);
+    setUploadError(null);
+    try {
+      const res = await apiFetch<any>(`/resumes/${tailorResumeItem._id}/tailor`, {
+        method: "POST",
+        body: JSON.stringify({ jobId: selectedJobId }),
+        timeoutMs: 45000,
+      });
+      setTailorResult(res?.data || null);
+    } catch (err: any) {
+      setUploadError(err.message || "Resume tailoring failed");
+    } finally {
+      setTailoring(false);
     }
   };
 
@@ -275,84 +386,143 @@ export default function ResumesPage() {
           Uploaded Versions ({resumes.length})
         </h2>
 
-        {resumes.length > 0 ? (
+        {isLoading ? (
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-            {resumes.map((resItem: any) => (
-              <div
-                key={resItem._id}
-                className={`p-5 rounded-2xl glass-card space-y-4 border transition-all ${
-                  resItem.isPrimary
-                    ? "border-indigo-500/80 shadow-md ring-1 ring-indigo-500/20"
-                    : "border-slate-200 dark:border-gray-800 hover:border-slate-300 dark:hover:border-gray-700"
-                }`}
-              >
-                <div className="flex items-start justify-between gap-3">
-                  <div className="flex items-center gap-2.5 min-w-0">
-                    <div className="w-9 h-9 rounded-xl bg-indigo-50 dark:bg-indigo-950/60 border border-indigo-200 dark:border-indigo-800 flex items-center justify-center text-indigo-600 dark:text-indigo-400 shrink-0">
-                      <FileText className="w-4 h-4" />
+            {[0, 1, 2].map((i) => (
+              <div key={i} className="h-44 rounded-2xl glass-card animate-pulse bg-slate-100/50 dark:bg-gray-900/40" />
+            ))}
+          </div>
+        ) : resumes.length > 0 ? (
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+            {resumes.map((resItem: any) => {
+              const displayName = resItem.fileMeta?.originalName || resItem.fileName || "Resume";
+              const uploadedAt = resItem.fileMeta?.uploadedAt || resItem.createdAt;
+              const sections = resItem.parsedSections || {};
+              const populatedCount = ["skills", "experience", "education", "projects", "certifications"].filter(
+                (k) => Array.isArray(sections[k]) && sections[k].length > 0
+              ).length + (sections.summary ? 1 : 0);
+
+              return (
+                <div
+                  key={resItem._id}
+                  className={`p-5 rounded-2xl glass-card space-y-4 border transition-all ${
+                    resItem.isPrimary
+                      ? "border-indigo-500/80 shadow-md ring-1 ring-indigo-500/20"
+                      : "border-slate-200 dark:border-gray-800 hover:border-slate-300 dark:hover:border-gray-700"
+                  }`}
+                >
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <div className="w-9 h-9 rounded-xl bg-indigo-50 dark:bg-indigo-950/60 border border-indigo-200 dark:border-indigo-800 flex items-center justify-center text-indigo-600 dark:text-indigo-400 shrink-0">
+                        <FileText className="w-4 h-4" />
+                      </div>
+                      <div className="min-w-0">
+                        <p className="text-sm font-bold text-slate-900 dark:text-white truncate">
+                          {displayName}
+                        </p>
+                        <p className="text-[11px] text-slate-500 dark:text-gray-400">
+                          v{resItem.version} • {uploadedAt ? new Date(uploadedAt).toLocaleDateString() : "Recently"}
+                        </p>
+                      </div>
                     </div>
-                    <div className="min-w-0">
-                      <p className="text-sm font-bold text-slate-900 dark:text-white truncate">
-                        {resItem.fileName}
-                      </p>
-                      <p className="text-[11px] text-slate-400 dark:text-gray-500">
-                        Version {resItem.version} • {new Date(resItem.uploadedAt).toLocaleDateString()}
-                      </p>
-                    </div>
-                  </div>
 
-                  {resItem.isPrimary && (
-                    <span className="px-2 py-0.5 rounded-full bg-indigo-50 dark:bg-indigo-500/20 text-indigo-600 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-500/30 text-[10px] font-bold flex items-center gap-1 shrink-0">
-                      <Star className="w-3 h-3 fill-indigo-600 dark:fill-indigo-300" /> Primary
-                    </span>
-                  )}
-                </div>
-
-                {/* Extracted stats snippet */}
-                <div className="p-2.5 rounded-xl bg-slate-50 dark:bg-gray-900/60 border border-slate-200 dark:border-gray-800 text-[11px] space-y-1">
-                  <div className="flex justify-between text-slate-600 dark:text-gray-400">
-                    <span>Parsed Sections:</span>
-                    <span className="font-semibold text-slate-900 dark:text-white">
-                      {resItem.sections?.length || 4} detected
-                    </span>
-                  </div>
-                  <div className="flex justify-between text-slate-600 dark:text-gray-400">
-                    <span>Vector Status:</span>
-                    <span className="font-semibold text-emerald-600 dark:text-emerald-400">
-                      Indexed (384-d)
-                    </span>
-                  </div>
-                </div>
-
-                {/* Actions Bar */}
-                <div className="flex items-center justify-between pt-2 border-t border-slate-100 dark:border-gray-800/80">
-                  <div className="flex items-center gap-2">
-                    <button
-                      onClick={() => setInspectResume(resItem)}
-                      className="px-2.5 py-1.5 rounded-lg bg-slate-100 dark:bg-gray-800 hover:bg-slate-200 dark:hover:bg-gray-700 text-xs font-semibold text-slate-700 dark:text-gray-300 transition-colors flex items-center gap-1"
-                    >
-                      <Eye className="w-3.5 h-3.5" /> Inspect
-                    </button>
-                    {!resItem.isPrimary && (
-                      <button
-                        onClick={() => setPrimaryMutation.mutate(resItem._id)}
-                        className="px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-gray-700 text-xs font-semibold text-slate-600 dark:text-gray-400 hover:text-indigo-600 dark:hover:text-indigo-400 transition-colors"
-                      >
-                        Set Primary
-                      </button>
+                    {resItem.isPrimary && (
+                      <span className="px-2 py-0.5 rounded-full bg-indigo-50 dark:bg-indigo-500/20 text-indigo-600 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-500/30 text-[10px] font-bold flex items-center gap-1 shrink-0">
+                        <Star className="w-3 h-3 fill-indigo-600 dark:fill-indigo-300" /> Primary
+                      </span>
                     )}
                   </div>
 
-                  <button
-                    onClick={() => deleteMutation.mutate(resItem._id)}
-                    className="p-1.5 rounded-lg text-slate-400 hover:text-red-500 transition-colors"
-                    title="Delete resume"
-                  >
-                    <Trash2 className="w-4 h-4" />
-                  </button>
+                  {/* Extracted stats snippet */}
+                  <div className="p-2.5 rounded-xl bg-slate-50 dark:bg-gray-900/60 border border-slate-200 dark:border-gray-800 text-[11px] space-y-1">
+                    <div className="flex justify-between text-slate-600 dark:text-gray-400">
+                      <span>Parsed Sections:</span>
+                      <span className="font-semibold text-slate-900 dark:text-white">
+                        {populatedCount} populated • {sections.skills?.length || 0} skills
+                      </span>
+                    </div>
+                    <div className="flex justify-between text-slate-600 dark:text-gray-400">
+                      <span>Status:</span>
+                      <span
+                        className={`font-semibold ${
+                          resItem.status === "ocr_required"
+                            ? "text-amber-600 dark:text-amber-400"
+                            : resItem.status === "failed"
+                              ? "text-rose-600 dark:text-rose-400"
+                              : "text-emerald-600 dark:text-emerald-400"
+                        }`}
+                      >
+                        {resItem.status === "ocr_required" ? "OCR Required (Scanned)" : resItem.status || "parsed"}
+                      </span>
+                    </div>
+                  </div>
+
+                  {/* Actions Bar */}
+                  <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-100 dark:border-gray-800/80">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => setInspectResume(resItem)}
+                        className="px-2 py-1 rounded-lg bg-slate-100 dark:bg-gray-800 hover:bg-slate-200 dark:hover:bg-gray-700 text-[11px] font-semibold text-slate-700 dark:text-gray-300 transition-colors flex items-center gap-1"
+                      >
+                        <Eye className="w-3 h-3" /> Inspect
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => openSectionEditor(resItem)}
+                        className="px-2 py-1 rounded-lg bg-slate-100 dark:bg-gray-800 hover:bg-slate-200 dark:hover:bg-gray-700 text-[11px] font-semibold text-slate-700 dark:text-gray-300 transition-colors flex items-center gap-1"
+                      >
+                        <Edit3 className="w-3 h-3" /> Edit
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setTailorResumeItem(resItem);
+                          setTailorResult(null);
+                        }}
+                        className="px-2 py-1 rounded-lg bg-indigo-50 dark:bg-indigo-950/60 hover:bg-indigo-100 dark:hover:bg-indigo-900 text-[11px] font-semibold text-indigo-700 dark:text-indigo-300 transition-colors flex items-center gap-1"
+                      >
+                        <Briefcase className="w-3 h-3" /> Tailor
+                      </button>
+                      {!resItem.isPrimary && (
+                        <button
+                          type="button"
+                          onClick={() => setPrimaryMutation.mutate(resItem._id)}
+                          className="px-2 py-1 rounded-lg border border-slate-200 dark:border-gray-700 text-[11px] font-semibold text-slate-600 dark:text-gray-400 hover:text-indigo-600 dark:hover:text-indigo-400 transition-colors"
+                        >
+                          Set Primary
+                        </button>
+                      )}
+                    </div>
+
+                    <div className="flex items-center gap-1">
+                      <button
+                        type="button"
+                        onClick={() => handleDownload(resItem)}
+                        className="p-1.5 rounded-lg text-slate-400 hover:text-indigo-500 transition-colors"
+                        aria-label={`Download ${displayName}`}
+                        title="Download resume"
+                      >
+                        <Download className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (window.confirm(`Delete "${displayName}" permanently?`)) {
+                            deleteMutation.mutate(resItem._id);
+                          }
+                        }}
+                        className="p-1.5 rounded-lg text-slate-400 hover:text-red-500 transition-colors"
+                        aria-label={`Delete ${displayName}`}
+                        title="Delete resume"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  </div>
                 </div>
-              </div>
-            ))}
+              );
+            })}
           </div>
         ) : (
           <div className="p-10 rounded-2xl glass-card text-center space-y-3">
@@ -367,48 +537,309 @@ export default function ResumesPage() {
         )}
       </div>
 
+      {/* Compare Versions Panel (when 2+ versions exist) */}
+      {resumes.length >= 2 && (
+        <div className="p-6 rounded-2xl glass-card border border-slate-200 dark:border-surface-border space-y-4">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div>
+              <h3 className="text-sm font-bold text-slate-900 dark:text-white flex items-center gap-2">
+                <GitCompare className="w-4 h-4 text-indigo-500" />
+                Compare Resume Versions
+              </h3>
+              <p className="text-xs text-slate-500 dark:text-gray-400">
+                Inspect added/removed skills and word-count changes between versions.
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2 text-xs">
+              <select
+                value={compareA}
+                onChange={(e) => setCompareA(e.target.value)}
+                aria-label="Baseline resume version"
+                className="bg-slate-50 dark:bg-gray-900 border border-slate-200 dark:border-gray-800 rounded-xl px-3 py-1.5 text-slate-900 dark:text-white"
+              >
+                <option value="">Select Version A</option>
+                {resumes.map((r: any) => (
+                  <option key={r._id} value={r._id}>
+                    v{r.version} — {r.fileMeta?.originalName || r.fileName}
+                  </option>
+                ))}
+              </select>
+              <select
+                value={compareB}
+                onChange={(e) => setCompareB(e.target.value)}
+                aria-label="Target resume version"
+                className="bg-slate-50 dark:bg-gray-900 border border-slate-200 dark:border-gray-800 rounded-xl px-3 py-1.5 text-slate-900 dark:text-white"
+              >
+                <option value="">Select Version B</option>
+                {resumes.map((r: any) => (
+                  <option key={r._id} value={r._id}>
+                    v{r.version} — {r.fileMeta?.originalName || r.fileName}
+                  </option>
+                ))}
+              </select>
+              <button
+                type="button"
+                onClick={handleCompare}
+                disabled={comparing || !compareA || !compareB || compareA === compareB}
+                className="px-4 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white font-semibold"
+              >
+                {comparing ? "Comparing..." : "Compare"}
+              </button>
+            </div>
+          </div>
+
+          {compareResult && (
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-3 border-t border-slate-200 dark:border-gray-800 text-xs">
+              <div className="p-3 rounded-xl bg-emerald-50/50 dark:bg-emerald-950/20 border border-emerald-200 dark:border-emerald-800/40 space-y-1">
+                <p className="font-bold text-emerald-700 dark:text-emerald-300">
+                  Skills Added in B ({compareResult.skillsDiff?.added?.length || 0})
+                </p>
+                <div className="flex flex-wrap gap-1">
+                  {(compareResult.skillsDiff?.added || []).map((s: string) => (
+                    <span key={s} className="px-2 py-0.5 rounded bg-white dark:bg-gray-900 border border-emerald-200 dark:border-emerald-800">
+                      + {s}
+                    </span>
+                  ))}
+                  {(compareResult.skillsDiff?.added || []).length === 0 && <span className="text-slate-500">None</span>}
+                </div>
+              </div>
+              <div className="p-3 rounded-xl bg-rose-50/50 dark:bg-rose-950/20 border border-rose-200 dark:border-rose-800/40 space-y-1">
+                <p className="font-bold text-rose-700 dark:text-rose-300">
+                  Skills Removed from A ({compareResult.skillsDiff?.removed?.length || 0})
+                </p>
+                <div className="flex flex-wrap gap-1">
+                  {(compareResult.skillsDiff?.removed || []).map((s: string) => (
+                    <span key={s} className="px-2 py-0.5 rounded bg-white dark:bg-gray-900 border border-rose-200 dark:border-rose-800">
+                      - {s}
+                    </span>
+                  ))}
+                  {(compareResult.skillsDiff?.removed || []).length === 0 && <span className="text-slate-500">None</span>}
+                </div>
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+
       {/* Inspect Resume Modal */}
       {inspectResume && (
-        <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
+        <div
+          className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Inspect resume details"
+        >
           <div className="w-full max-w-2xl bg-white dark:bg-gray-900 border border-slate-200 dark:border-gray-800 rounded-2xl p-6 space-y-6 max-h-[85vh] overflow-y-auto">
             <div className="flex items-center justify-between border-b border-slate-200 dark:border-gray-800 pb-4">
               <div>
                 <h3 className="font-bold text-lg text-slate-900 dark:text-white flex items-center gap-2">
                   <FileText className="w-5 h-5 text-indigo-500" />
-                  {inspectResume.fileName}
+                  {inspectResume.fileMeta?.originalName || inspectResume.fileName || "Resume Preview"}
                 </h3>
-                <p className="text-xs text-slate-400 dark:text-gray-500 mt-0.5">
-                  Version {inspectResume.version} • Indexed with BGE-small embeddings
+                <p className="text-xs text-slate-500 dark:text-gray-400 mt-0.5">
+                  Version {inspectResume.version} • Status: {inspectResume.status}
                 </p>
               </div>
               <button
+                type="button"
                 onClick={() => setInspectResume(null)}
+                aria-label="Close resume preview"
                 className="text-slate-400 hover:text-slate-600 dark:hover:text-white p-1"
               >
                 <X className="w-5 h-5" />
               </button>
             </div>
 
+            {inspectResume.warnings?.length > 0 && (
+              <div className="p-3 rounded-xl bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800 text-amber-800 dark:text-amber-300 text-xs space-y-1">
+                {inspectResume.warnings.map((w: string, i: number) => (
+                  <p key={i}>{w}</p>
+                ))}
+              </div>
+            )}
+
             {/* Extracted Sections Preview */}
             <div className="space-y-4 text-xs">
+              {inspectResume.parsedSections?.skills?.length > 0 && (
+                <div className="space-y-1.5">
+                  <span className="font-bold text-slate-700 dark:text-gray-300">Extracted Skills</span>
+                  <div className="flex flex-wrap gap-1.5">
+                    {inspectResume.parsedSections.skills.map((s: string) => (
+                      <span key={s} className="px-2 py-0.5 rounded bg-indigo-50 dark:bg-indigo-950/50 border border-indigo-200 dark:border-indigo-800 text-indigo-700 dark:text-indigo-300">
+                        {s}
+                      </span>
+                    ))}
+                  </div>
+                </div>
+              )}
+
               <div className="p-4 rounded-xl bg-slate-50 dark:bg-gray-950 border border-slate-200 dark:border-gray-800 space-y-2">
                 <span className="font-bold text-indigo-600 dark:text-indigo-400 text-sm">
-                  Extracted Raw Text & Sections ({inspectResume.sections?.length || 0})
+                  Extracted Raw Text
                 </span>
                 <div className="max-h-60 overflow-y-auto font-mono text-[11px] text-slate-700 dark:text-gray-300 whitespace-pre-wrap leading-relaxed pr-2">
-                  {inspectResume.extractedText || "Resume text extracted and indexed into vector database."}
+                  {inspectResume.rawText || inspectResume.extractedText || "No extractable text layer found in this document."}
                 </div>
               </div>
             </div>
 
             <div className="flex justify-end">
               <button
+                type="button"
                 onClick={() => setInspectResume(null)}
                 className="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-semibold text-xs transition-colors"
               >
                 Close Preview
               </button>
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* Edit Parsed Sections Modal */}
+      {editResume && (
+        <div
+          className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Edit parsed resume sections"
+        >
+          <form
+            onSubmit={handleSaveSections}
+            className="w-full max-w-lg bg-white dark:bg-gray-900 border border-slate-200 dark:border-gray-800 rounded-2xl p-6 space-y-4"
+          >
+            <div className="flex items-center justify-between border-b border-slate-200 dark:border-gray-800 pb-3">
+              <h3 className="font-bold text-base text-slate-900 dark:text-white">
+                Edit Parsed Sections ({editResume.fileMeta?.originalName || "Resume"})
+              </h3>
+              <button type="button" onClick={() => setEditResume(null)} aria-label="Close section editor">
+                <X className="w-5 h-5 text-slate-400" />
+              </button>
+            </div>
+
+            <div className="space-y-1.5 text-xs">
+              <label htmlFor="edit-resume-summary" className="font-semibold text-slate-700 dark:text-gray-300">
+                Professional Summary
+              </label>
+              <textarea
+                id="edit-resume-summary"
+                rows={4}
+                value={editSummary}
+                onChange={(e) => setEditSummary(e.target.value)}
+                className="w-full bg-slate-50 dark:bg-gray-950 border border-slate-200 dark:border-gray-800 rounded-xl p-3 text-slate-900 dark:text-white"
+              />
+            </div>
+
+            <div className="space-y-1.5 text-xs">
+              <label htmlFor="edit-resume-skills" className="font-semibold text-slate-700 dark:text-gray-300">
+                Verified Skills (comma-separated)
+              </label>
+              <textarea
+                id="edit-resume-skills"
+                rows={3}
+                value={editSkillsText}
+                onChange={(e) => setEditSkillsText(e.target.value)}
+                className="w-full bg-slate-50 dark:bg-gray-950 border border-slate-200 dark:border-gray-800 rounded-xl p-3 text-slate-900 dark:text-white"
+              />
+            </div>
+
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setEditResume(null)}
+                className="px-4 py-2 rounded-xl border border-slate-200 dark:border-gray-700 text-xs font-semibold text-slate-600 dark:text-gray-300"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={editSaving}
+                className="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold flex items-center gap-1.5"
+              >
+                {editSaving && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                Save Sections
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Tailor Resume for Job Modal */}
+      {tailorResumeItem && (
+        <div
+          className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Tailor resume for specific job"
+        >
+          <div className="w-full max-w-2xl bg-white dark:bg-gray-900 border border-slate-200 dark:border-gray-800 rounded-2xl p-6 space-y-4 max-h-[85vh] overflow-y-auto">
+            <div className="flex items-center justify-between border-b border-slate-200 dark:border-gray-800 pb-3">
+              <h3 className="font-bold text-base text-slate-900 dark:text-white flex items-center gap-2">
+                <Briefcase className="w-4 h-4 text-indigo-500" />
+                Tailor Resume for Target Role
+              </h3>
+              <button type="button" onClick={() => setTailorResumeItem(null)} aria-label="Close tailoring modal">
+                <X className="w-5 h-5 text-slate-400" />
+              </button>
+            </div>
+
+            <div className="flex flex-col sm:flex-row gap-2 text-xs">
+              <select
+                value={selectedJobId}
+                onChange={(e) => setSelectedJobId(e.target.value)}
+                aria-label="Select target job for tailoring"
+                className="flex-1 bg-slate-50 dark:bg-gray-950 border border-slate-200 dark:border-gray-800 rounded-xl px-3 py-2 text-slate-900 dark:text-white"
+              >
+                <option value="">Choose a live job posting...</option>
+                {discoverJobs.map((j: any) => (
+                  <option key={j.job_id || j.id} value={j.job_id || j.id}>
+                    {j.title} — {j.company} ({j.location || "Remote"})
+                  </option>
+                ))}
+              </select>
+              <button
+                type="button"
+                onClick={handleRunTailor}
+                disabled={tailoring || !selectedJobId}
+                className="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white font-semibold flex items-center justify-center gap-1.5"
+              >
+                {tailoring && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                Generate Tailoring Guidance
+              </button>
+            </div>
+
+            {tailorResult && (
+              <div className="p-4 rounded-xl bg-slate-50 dark:bg-gray-950 border border-slate-200 dark:border-gray-800 space-y-3 text-xs">
+                <p className="text-[11px] text-slate-500 dark:text-gray-400">
+                  Suggestions strictly preserve your verified resume history without fabricating new experience.
+                </p>
+                {tailorResult.tailored_summary && (
+                  <div>
+                    <p className="font-bold text-indigo-600 dark:text-indigo-400 mb-1">Suggested Tailored Summary</p>
+                    <p className="text-slate-700 dark:text-gray-300 leading-relaxed">{tailorResult.tailored_summary}</p>
+                  </div>
+                )}
+                {Array.isArray(tailorResult.missing_keywords) && tailorResult.missing_keywords.length > 0 && (
+                  <div>
+                    <p className="font-bold text-amber-600 dark:text-amber-400 mb-1">Missing Role Keywords (add only if genuinely known)</p>
+                    <div className="flex flex-wrap gap-1.5">
+                      {tailorResult.missing_keywords.map((kw: string) => (
+                        <span key={kw} className="px-2 py-0.5 rounded bg-amber-50 dark:bg-amber-950/50 border border-amber-200 dark:border-amber-800">
+                          {kw}
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+                )}
+                {tailorResult.recommendations && (
+                  <pre className="whitespace-pre-wrap text-slate-700 dark:text-gray-300 font-sans">
+                    {typeof tailorResult.recommendations === "string"
+                      ? tailorResult.recommendations
+                      : JSON.stringify(tailorResult.recommendations, null, 2)}
+                  </pre>
+                )}
+              </div>
+            )}
           </div>
         </div>
       )}

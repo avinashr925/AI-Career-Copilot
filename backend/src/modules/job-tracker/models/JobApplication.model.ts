@@ -7,7 +7,7 @@ export interface IJobApplication extends Document {
   role: string;
   salary?: string;
   location?: string;
-  status: "wishlist" | "applied" | "interview" | "rejected" | "offer" | "accepted" | "archived";
+  status: "wishlist" | "applied" | "oa" | "interview" | "rejected" | "offer" | "accepted" | "archived";
   applicationUrl?: string;
   interviewDate?: Date;
   notes?: string;
@@ -29,7 +29,7 @@ const jobApplicationSchema = new Schema<IJobApplication>(
     location: { type: String, trim: true, maxlength: 150 },
     status: {
       type: String,
-      enum: ["wishlist", "applied", "interview", "rejected", "offer", "accepted", "archived"],
+      enum: ["wishlist", "applied", "oa", "interview", "rejected", "offer", "accepted", "archived"],
       default: "wishlist",
       index: true,
     },
@@ -46,5 +46,7 @@ const jobApplicationSchema = new Schema<IJobApplication>(
   },
   { timestamps: true }
 );
+
+jobApplicationSchema.index({ userId: 1, status: 1, createdAt: -1 });
 
 export const JobApplication = model<IJobApplication>("JobApplication", jobApplicationSchema);

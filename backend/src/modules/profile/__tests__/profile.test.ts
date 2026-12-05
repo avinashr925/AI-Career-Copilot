@@ -194,15 +194,27 @@ describe("Profile Module", () => {
   });
 
   describe("PATCH /api/v1/profile/basic", () => {
-    it("updates the display name", async () => {
+    it("updates the display name and career/social fields without stripping them", async () => {
       const token = await getAccessToken();
       const res = await request(app)
         .patch("/api/v1/profile/basic")
         .set("Authorization", `Bearer ${token}`)
-        .send({ name: "Avinash K." });
+        .send({
+          name: "Avinash K.",
+          targetRole: "Backend Engineer",
+          experienceLevel: "fresher",
+          githubUsername: "avinash-dev",
+          branch: "Computer Science",
+          workModePreference: "remote",
+          jobTypePreference: "internship",
+        });
 
       expect(res.status).toBe(200);
       expect(res.body.data.profile.name).toBe("Avinash K.");
+      expect(res.body.data.profile.onboarding.targetRole).toBe("Backend Engineer");
+      expect(res.body.data.profile.onboarding.githubUsername).toBe("avinash-dev");
+      expect(res.body.data.profile.onboarding.branch).toBe("Computer Science");
+      expect(res.body.data.profile.onboarding.workModePreference).toBe("remote");
     });
   });
 });

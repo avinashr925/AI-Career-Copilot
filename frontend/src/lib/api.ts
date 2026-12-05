@@ -20,17 +20,24 @@ export class ApiError extends Error {
   }
 }
 
-export function getAccessToken(): string | null {
-  return typeof window !== "undefined" ? localStorage.getItem("accessToken") : null;
+let inMemoryToken: string | null = null;
+
+export function getApiBaseUrl(): string {
+  return BASE_URL;
 }
 
-function setAccessToken(token: string | null): void {
-  if (typeof window === "undefined") return;
-  if (token) {
-    localStorage.setItem("accessToken", token);
-  } else {
-    localStorage.removeItem("accessToken");
-  }
+export function getAccessToken(): string | null {
+  return inMemoryToken;
+}
+
+export function setAccessToken(token: string | null): void {
+  inMemoryToken = token;
+}
+
+export function getCsrfToken(): string | null {
+  if (typeof document === "undefined") return null;
+  const match = document.cookie.match(/(?:^|;\s*)cc_csrf_token=([^;]+)/);
+  return match ? decodeURIComponent(match[1]) : null;
 }
 
 function emitHealthEvent(healthy: boolean): void {
@@ -41,14 +48,18 @@ function emitHealthEvent(healthy: boolean): void {
 
 let refreshPromise: Promise<string | null> | null = null;
 
-async function tryRefreshToken(): Promise<string | null> {
+export async function refreshAccessToken(): Promise<string | null> {
   if (refreshPromise) return refreshPromise;
   refreshPromise = (async () => {
     try {
+      const csrf = getCsrfToken();
       const res = await fetch(`${BASE_URL}/auth/refresh`, {
         method: "POST",
         credentials: "include",
-        headers: { "Content-Type": "application/json" },
+        headers: {
+          "Content-Type": "application/json",
+          ...(csrf ? { "X-CSRF-Token": csrf } : {}),
+        },
       });
       if (!res.ok) {
         setAccessToken(null);
@@ -81,8 +92,14 @@ export async function apiFetch<T>(endpoint: string, options: ApiFetchOptions = {
   const { timeoutMs = DEFAULT_TIMEOUT_MS, _isRetry = false, signal: externalSignal, ...fetchOpts } = options;
   const token = getAccessToken();
 
+  const method = (fetchOpts.method || "GET").toUpperCase();
+  const csrf = getCsrfToken();
+
   const headers: Record<string, string> = {
     ...(fetchOpts.body instanceof FormData ? {} : { "Content-Type": "application/json" }),
+    ...(csrf && method !== "GET" && method !== "HEAD" && method !== "OPTIONS"
+      ? { "X-CSRF-Token": csrf }
+      : {}),
     ...(fetchOpts.headers as Record<string, string>),
   };
 
@@ -129,7 +146,7 @@ export async function apiFetch<T>(endpoint: string, options: ApiFetchOptions = {
     endpoint.startsWith("/auth/refresh");
 
   if (res.status === 401 && !_isRetry && !isAuthEndpoint) {
-    const refreshed = await tryRefreshToken();
+    const refreshed = await refreshAccessToken();
     if (refreshed) {
       return apiFetch<T>(endpoint, { ...options, _isRetry: true });
     }

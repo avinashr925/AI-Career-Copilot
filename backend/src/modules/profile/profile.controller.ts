@@ -1,6 +1,7 @@
 import { Request, Response } from "express";
 import { profileService } from "./profile.service";
 import { toProfile, toOnboardingStatus } from "./profile.serializer";
+import { safeContentDisposition } from "./upload/fileSignature";
 
 export const profileController = {
   async getMe(req: Request, res: Response) {
@@ -19,10 +20,10 @@ export const profileController = {
   },
 
   async uploadResume(req: Request, res: Response) {
-    const user = await profileService.uploadResume(req.user!.sub, req.file!);
+    const { user, extractedProfile } = await profileService.uploadResume(req.user!.sub, req.file!);
     res.status(200).json({
       success: true,
-      data: { onboarding: toOnboardingStatus(user) },
+      data: { onboarding: toOnboardingStatus(user), extractedProfile },
       message: "Resume uploaded successfully",
     });
   },
@@ -30,7 +31,7 @@ export const profileController = {
   async downloadResume(req: Request, res: Response) {
     const { stream, meta } = await profileService.getResumeStream(req.user!.sub);
     res.setHeader("Content-Type", meta.mimeType);
-    res.setHeader("Content-Disposition", `attachment; filename="${meta.originalName}"`);
+    res.setHeader("Content-Disposition", safeContentDisposition(meta.originalName));
     stream.pipe(res);
   },
 

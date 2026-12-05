@@ -125,7 +125,7 @@ class HybridJobRankerService:
 
         # Detailed Transparent Explanation
         explanation = (
-            f"Candidate matches {len(matched_skills)}/{len(req_skills_canon)} required skills with a {round(semantic_sim * 100, 1)}% "
+            f"Candidate matches {len(matched_req)}/{len(req_skills_canon)} required skills with a {round(semantic_sim * 100, 1)}% "
             f"dense semantic relevance score. Experience level ({candidate.experience_level}) is {round(exp_score * 100)}% compatible "
             f"with the target {job.experience_level} role at {job.company}."
         )
@@ -159,12 +159,19 @@ class HybridJobRankerService:
         jobs: List[JobModel],
         limit: int = 20
     ) -> List[JobMatchResult]:
+        if not jobs:
+            return []
         cand_text = f"{candidate.summary} {' '.join([s.canonical_name for s in candidate.skills])} {' '.join(candidate.preferred_roles)}"
         cand_vec = embedding_service.embed_text(cand_text)
+        job_texts = [
+            f"{job.title} at {job.company}. {job.description[:300]} Required: {', '.join(job.required_skills)}"
+            for job in jobs
+        ]
+        job_vecs = embedding_service.embed_batch(job_texts)
 
         results = [
-            self.compute_ranking(candidate, job, candidate_vector=cand_vec)
-            for job in jobs
+            self.compute_ranking(candidate, job, candidate_vector=cand_vec, job_vector=j_vec)
+            for job, j_vec in zip(jobs, job_vecs)
         ]
         results.sort(key=lambda r: r.match_score, reverse=True)
         return results[:limit]

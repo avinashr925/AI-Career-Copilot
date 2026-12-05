@@ -94,22 +94,22 @@ export default function GitHubPage() {
       ) : (
         <>
           {/* Recruiter Impact Banner */}
-          <div className="p-8 rounded-2xl glass-card border border-indigo-500/30 flex flex-col md:flex-row items-center justify-between gap-8 bg-gradient-to-r from-indigo-950/40 via-surface-card to-gray-900">
+          <div className="p-8 rounded-2xl glass-card border border-indigo-200 dark:border-indigo-500/30 flex flex-col md:flex-row items-center justify-between gap-8 bg-gradient-to-r from-indigo-50/70 via-white to-slate-50 dark:from-indigo-950/40 dark:via-surface-card dark:to-gray-900">
             <div className="space-y-2">
-              <span className="px-3 py-1 rounded-full bg-indigo-500/20 text-indigo-300 text-xs font-semibold border border-indigo-500/30">
+              <span className="px-3 py-1 rounded-full bg-indigo-100 dark:bg-indigo-500/20 text-indigo-700 dark:text-indigo-300 text-xs font-semibold border border-indigo-200 dark:border-indigo-500/30">
                 Profile: @{analysis.username}
               </span>
-              <h2 className="text-3xl font-extrabold text-white">
+              <h2 className="text-3xl font-extrabold text-slate-900 dark:text-white">
                 Recruiter Appeal Rating: {analysis.recruiterImpactScore} / 100
               </h2>
-              <p className="text-xs text-gray-400">
-                Evaluated across {analysis.totalRepos} repositories and {analysis.totalStars} stargazers.
+              <p className="text-xs text-slate-600 dark:text-gray-400">
+                Evaluated across {analysis.totalRepos} public repositories and {analysis.totalStars} stargazers.
               </p>
             </div>
 
-            <div className="w-28 h-28 rounded-full border-4 border-indigo-500/20 border-t-indigo-500 flex flex-col items-center justify-center shadow-xl shadow-indigo-500/20">
-              <Award className="w-6 h-6 text-indigo-400 mb-0.5" />
-              <span className="text-2xl font-black text-white">{analysis.recruiterImpactScore}%</span>
+            <div className="w-28 h-28 rounded-full border-4 border-indigo-200 dark:border-indigo-500/20 border-t-indigo-600 dark:border-t-indigo-500 flex flex-col items-center justify-center shadow-xl shadow-indigo-500/10">
+              <Award className="w-6 h-6 text-indigo-600 dark:text-indigo-400 mb-0.5" />
+              <span className="text-2xl font-black text-slate-900 dark:text-white">{analysis.recruiterImpactScore}%</span>
             </div>
           </div>
 

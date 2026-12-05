@@ -9,7 +9,9 @@ module.exports = {
     "^@middleware/(.*)$": "<rootDir>/src/middleware/$1",
     "^@utils/(.*)$": "<rootDir>/src/utils/$1",
   },
+  globalSetup: "<rootDir>/src/modules/auth/__tests__/globalSetup.ts",
+  globalTeardown: "<rootDir>/src/modules/auth/__tests__/globalTeardown.ts",
   setupFilesAfterEnv: ["<rootDir>/src/modules/auth/__tests__/setup.ts"],
-  testPathIgnorePatterns: ["/node_modules/", "/setup\\.ts$"],
+  testPathIgnorePatterns: ["/node_modules/", "/setup\\.ts$", "/globalSetup\\.ts$", "/globalTeardown\\.ts$"],
   testTimeout: 30000,
 };

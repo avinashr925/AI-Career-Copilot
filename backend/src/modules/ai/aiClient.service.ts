@@ -79,14 +79,26 @@ export interface AIJobMatchResult {
 export const aiClientService = {
   baseUrl: env.AI_SERVICE_URL,
 
-  /** Returns the Authorization header for all AI service calls. */
+  /** Returns the service-to-service Authorization header. */
   authHeaders(): Record<string, string> {
     return { Authorization: `Bearer ${env.INTERNAL_API_SECRET}` };
   },
 
+  /** Returns service auth + verified user identity & role headers. */
+  userHeaders(userId: string, role: "user" | "admin" = "user"): Record<string, string> {
+    return {
+      ...this.authHeaders(),
+      "X-User-Id": userId,
+      "X-User-Role": role,
+    };
+  },
+
+  adminHeaders(adminUserId = "system_admin"): Record<string, string> {
+    return this.userHeaders(adminUserId, "admin");
+  },
+
   async isHealthy(): Promise<boolean> {
     try {
-      // /health is public — no auth needed
       const res = await fetch(`${this.baseUrl}/health`, { signal: AbortSignal.timeout(3000) });
       return res.ok;
     } catch {
@@ -94,14 +106,15 @@ export const aiClientService = {
     }
   },
 
-  async parseResumeFile(buffer: Buffer, filename: string, mimeType: string): Promise<AIParsingResult> {
+  async parseResumeFile(buffer: Buffer, filename: string, mimeType: string, userId?: string): Promise<AIParsingResult> {
     const formData = new FormData();
     const blob = new Blob([buffer], { type: mimeType });
     formData.append("file", blob, filename);
 
+    const headers = userId ? this.userHeaders(userId) : this.authHeaders();
     const res = await fetch(`${this.baseUrl}/api/v1/resumes/parse`, {
       method: "POST",
-      headers: { ...this.authHeaders() },
+      headers,
       body: formData,
       signal: AbortSignal.timeout(20000),
     });
@@ -130,28 +143,76 @@ export const aiClientService = {
     return (await res.json()) as AIParsingResult;
   },
 
-  async searchJobs(query: string, filters: any = {}, limit = 20): Promise<any> {
+  async searchJobs(query: string, filters: any = {}, limit = 20, offset = 0, candidateProfile?: any, userId?: string): Promise<any> {
+    const headers: Record<string, string> = {
+      "Content-Type": "application/json",
+      ...(userId ? this.userHeaders(userId) : this.authHeaders()),
+    };
     const res = await fetch(`${this.baseUrl}/api/v1/jobs/search`, {
       method: "POST",
-      headers: { "Content-Type": "application/json", ...this.authHeaders() },
+      headers,
       body: JSON.stringify({
         query,
         ...filters,
+        candidate_id: userId,
+        candidate_profile: candidateProfile,
         limit,
+        offset,
       }),
-      signal: AbortSignal.timeout(10000),
+      signal: AbortSignal.timeout(15000),
     });
 
     if (!res.ok) {
+      logger.warn({ msg: "AI job search failed", status: res.status });
       throw new Error(`Job search failed with status ${res.status}`);
     }
     return res.json();
   },
 
-  async recommendJobs(candidateProfile: any, limit = 10): Promise<AIJobMatchResult[]> {
+  async getJobById(jobId: string): Promise<any> {
+    const res = await fetch(`${this.baseUrl}/api/v1/jobs/${encodeURIComponent(jobId)}`, {
+      headers: { ...this.authHeaders() },
+      signal: AbortSignal.timeout(10000),
+    });
+    if (!res.ok) {
+      throw new Error(`Job lookup failed with status ${res.status}`);
+    }
+    return res.json();
+  },
+
+  async recordJobFeedback(userId: string, jobId: string, signal: string): Promise<any> {
+    const res = await fetch(`${this.baseUrl}/api/v1/jobs/feedback`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...this.userHeaders(userId) },
+      body: JSON.stringify({ candidate_id: userId, job_id: jobId, signal }),
+      signal: AbortSignal.timeout(10000),
+    });
+    if (!res.ok) {
+      throw new Error(`Job feedback failed with status ${res.status}`);
+    }
+    return res.json();
+  },
+
+  async triggerJobIngestion(source: "curated" | "arbeitnow" = "curated", adminUserId = "system_admin"): Promise<any> {
+    const res = await fetch(`${this.baseUrl}/api/v1/jobs/ingest?source=${encodeURIComponent(source)}`, {
+      method: "POST",
+      headers: { ...this.adminHeaders(adminUserId) },
+      signal: AbortSignal.timeout(30000),
+    });
+    if (!res.ok) {
+      throw new Error(`Job ingestion failed with status ${res.status}`);
+    }
+    return res.json();
+  },
+
+  async recommendJobs(candidateProfile: any, limit = 10, userId?: string): Promise<AIJobMatchResult[]> {
+    const headers: Record<string, string> = {
+      "Content-Type": "application/json",
+      ...(userId ? this.userHeaders(userId) : this.authHeaders()),
+    };
     const res = await fetch(`${this.baseUrl}/api/v1/jobs/recommend?limit=${limit}`, {
       method: "POST",
-      headers: { "Content-Type": "application/json", ...this.authHeaders() },
+      headers,
       body: JSON.stringify(candidateProfile),
       signal: AbortSignal.timeout(15000),
     });
@@ -162,10 +223,10 @@ export const aiClientService = {
     return (await res.json()) as AIJobMatchResult[];
   },
 
-  async chatWithAgent(message: string, candidateProfile?: any, history: any[] = [], candidateId?: string): Promise<any> {
+  async chatWithAgent(message: string, candidateProfile: any, history: any[], candidateId: string): Promise<any> {
     const res = await fetch(`${this.baseUrl}/api/v1/agent/chat`, {
       method: "POST",
-      headers: { "Content-Type": "application/json", ...this.authHeaders() },
+      headers: { "Content-Type": "application/json", ...this.userHeaders(candidateId) },
       body: JSON.stringify({
         message,
         candidate_id: candidateId,
@@ -181,10 +242,10 @@ export const aiClientService = {
     return res.json();
   },
 
-  async streamAgentChat(message: string, candidateProfile?: any, history: any[] = [], candidateId?: string): Promise<globalThis.Response> {
+  async streamAgentChat(message: string, candidateProfile: any, history: any[], candidateId: string): Promise<globalThis.Response> {
     const res = await fetch(`${this.baseUrl}/api/v1/agent/chat/stream`, {
       method: "POST",
-      headers: { "Content-Type": "application/json", ...this.authHeaders() },
+      headers: { "Content-Type": "application/json", ...this.userHeaders(candidateId) },
       body: JSON.stringify({
         message,
         candidate_id: candidateId,
@@ -200,9 +261,32 @@ export const aiClientService = {
     return res;
   },
 
+  async confirmAgentAction(userId: string, confirmationToken: string, approve = true): Promise<any> {
+    const res = await fetch(`${this.baseUrl}/api/v1/agent/confirm`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...this.userHeaders(userId) },
+      body: JSON.stringify({ confirmation_token: confirmationToken, approve }),
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!res.ok) {
+      const errData = (await res.json().catch(() => ({}))) as any;
+      throw new Error(errData?.detail || `Confirmation failed (${res.status})`);
+    }
+    return res.json();
+  },
+
+  async getAgentTools(): Promise<any> {
+    const res = await fetch(`${this.baseUrl}/api/v1/agent/tools`, {
+      headers: { ...this.authHeaders() },
+      signal: AbortSignal.timeout(10000),
+    });
+    if (!res.ok) throw new Error(`Agent tools fetch failed (${res.status})`);
+    return res.json();
+  },
+
   async listMemories(candidateId: string): Promise<any> {
     const res = await fetch(`${this.baseUrl}/api/v1/agent/memories/${encodeURIComponent(candidateId)}`, {
-      headers: { ...this.authHeaders() },
+      headers: { ...this.userHeaders(candidateId) },
       signal: AbortSignal.timeout(10000),
     });
     if (!res.ok) throw new Error(`Failed to list memories (${res.status})`);
@@ -212,16 +296,19 @@ export const aiClientService = {
   async deleteMemory(candidateId: string, memoryId: string): Promise<any> {
     const res = await fetch(
       `${this.baseUrl}/api/v1/agent/memories/${encodeURIComponent(candidateId)}/${encodeURIComponent(memoryId)}`,
-      { method: "DELETE", headers: { ...this.authHeaders() }, signal: AbortSignal.timeout(10000) }
+      { method: "DELETE", headers: { ...this.userHeaders(candidateId) }, signal: AbortSignal.timeout(10000) }
     );
-    if (!res.ok) throw new Error(`Failed to delete memory (${res.status})`);
+    if (!res.ok) {
+      const errData = (await res.json().catch(() => ({}))) as any;
+      throw new Error(errData?.detail || `Failed to delete memory (${res.status})`);
+    }
     return res.json();
   },
 
   async indexResumeForRag(candidateId: string, documentId: string, text: string, sourceName: string): Promise<any> {
     const res = await fetch(`${this.baseUrl}/api/v1/rag/index`, {
       method: "POST",
-      headers: { "Content-Type": "application/json", ...this.authHeaders() },
+      headers: { "Content-Type": "application/json", ...this.userHeaders(candidateId) },
       body: JSON.stringify({
         candidate_id: candidateId,
         document_id: documentId,
@@ -240,7 +327,7 @@ export const aiClientService = {
   async queryRag(question: string, candidateId: string, topK = 4): Promise<any> {
     const res = await fetch(`${this.baseUrl}/api/v1/rag/query`, {
       method: "POST",
-      headers: { "Content-Type": "application/json", ...this.authHeaders() },
+      headers: { "Content-Type": "application/json", ...this.userHeaders(candidateId) },
       body: JSON.stringify({
         question,
         candidate_id: candidateId,
@@ -255,6 +342,28 @@ export const aiClientService = {
     return res.json();
   },
 
+  async tailorResume(candidateId: string, jobId: string): Promise<any> {
+    const res = await fetch(`${this.baseUrl}/api/v1/rag/tailor`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...this.userHeaders(candidateId) },
+      body: JSON.stringify({ candidate_id: candidateId, job_id: jobId }),
+      signal: AbortSignal.timeout(25000),
+    });
+    if (!res.ok) throw new Error(`Resume tailoring failed (${res.status})`);
+    return res.json();
+  },
+
+  async draftCoverNote(candidateId: string, jobId: string, tone = "concise"): Promise<any> {
+    const res = await fetch(`${this.baseUrl}/api/v1/rag/cover-note`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...this.userHeaders(candidateId) },
+      body: JSON.stringify({ candidate_id: candidateId, job_id: jobId, tone }),
+      signal: AbortSignal.timeout(25000),
+    });
+    if (!res.ok) throw new Error(`Cover note drafting failed (${res.status})`);
+    return res.json();
+  },
+
   async evaluateInterviewAnswer(questionId: string, category: string, questionText: string, userAnswer: string): Promise<any> {
     const res = await fetch(`${this.baseUrl}/api/v1/interview/evaluate`, {
       method: "POST",
@@ -265,7 +374,7 @@ export const aiClientService = {
         question_text: questionText,
         user_answer: userAnswer,
       }),
-      signal: AbortSignal.timeout(15000),
+      signal: AbortSignal.timeout(25000),
     });
 
     if (!res.ok) {
@@ -274,11 +383,11 @@ export const aiClientService = {
     return res.json();
   },
 
-  async runEvaluation(k = 3): Promise<any> {
+  async runEvaluation(k = 3, adminUserId = "system_admin"): Promise<any> {
     const res = await fetch(`${this.baseUrl}/api/v1/evaluation/run?k=${k}`, {
       method: "POST",
-      headers: { ...this.authHeaders() },
-      signal: AbortSignal.timeout(20000),
+      headers: { ...this.adminHeaders(adminUserId) },
+      signal: AbortSignal.timeout(30000),
     });
     if (!res.ok) throw new Error("Evaluation experiment failed");
     return res.json();
@@ -302,10 +411,10 @@ export const aiClientService = {
     return res.json();
   },
 
-  async runEvalSuite(fast = true): Promise<any> {
+  async runEvalSuite(fast = true, adminUserId = "system_admin"): Promise<any> {
     const res = await fetch(`${this.baseUrl}/api/v1/evaluation/suite/run?fast=${fast}`, {
       method: "POST",
-      headers: { ...this.authHeaders() },
+      headers: { ...this.adminHeaders(adminUserId) },
       signal: AbortSignal.timeout(120000),
     });
     if (!res.ok) throw new Error(`Eval suite run failed (${res.status})`);
@@ -321,11 +430,11 @@ export const aiClientService = {
     return res.json();
   },
 
-  async triggerCrawl(source?: string): Promise<any> {
+  async triggerCrawl(source?: string, adminUserId = "system_admin"): Promise<any> {
     const qs = source ? `?source=${encodeURIComponent(source)}` : "";
     const res = await fetch(`${this.baseUrl}/api/v1/jobs/crawl/trigger${qs}`, {
       method: "POST",
-      headers: { ...this.authHeaders() },
+      headers: { ...this.adminHeaders(adminUserId) },
       signal: AbortSignal.timeout(120000),
     });
     if (!res.ok) throw new Error(`Crawl trigger failed with status ${res.status}`);
@@ -335,16 +444,29 @@ export const aiClientService = {
   async deleteCandidateData(candidateId: string): Promise<any> {
     const res = await fetch(`${this.baseUrl}/api/v1/resumes/candidate/${encodeURIComponent(candidateId)}`, {
       method: "DELETE",
-      headers: { ...this.authHeaders() },
+      headers: { ...this.userHeaders(candidateId) },
       signal: AbortSignal.timeout(10000),
     });
     if (!res.ok) throw new Error(`Failed to delete AI data (${res.status})`);
     return res.json();
   },
 
-  async getDailyLlmCosts(limitDays = 30): Promise<any> {
+  async deleteCandidateDocument(candidateId: string, documentId: string): Promise<any> {
+    const res = await fetch(
+      `${this.baseUrl}/api/v1/resumes/candidate/${encodeURIComponent(candidateId)}/document/${encodeURIComponent(documentId)}`,
+      {
+        method: "DELETE",
+        headers: { ...this.userHeaders(candidateId) },
+        signal: AbortSignal.timeout(10000),
+      }
+    );
+    if (!res.ok) throw new Error(`Failed to delete document vectors (${res.status})`);
+    return res.json();
+  },
+
+  async getDailyLlmCosts(limitDays = 30, adminUserId = "system_admin"): Promise<any> {
     const res = await fetch(`${this.baseUrl}/api/v1/agent/costs/daily?limit_days=${limitDays}`, {
-      headers: { ...this.authHeaders() },
+      headers: { ...this.adminHeaders(adminUserId) },
       signal: AbortSignal.timeout(10000),
     });
     if (!res.ok) throw new Error(`Failed to fetch daily LLM costs (${res.status})`);

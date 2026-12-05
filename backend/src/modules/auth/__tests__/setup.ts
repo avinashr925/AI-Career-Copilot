@@ -3,7 +3,7 @@ process.env.NODE_ENV = "test";
 process.env.JWT_ACCESS_SECRET = "test_access_secret_that_is_at_least_32_characters_long";
 process.env.JWT_REFRESH_SECRET = "test_refresh_secret_that_is_at_least_32_characters_long";
 process.env.CLIENT_URL = "http://localhost:3000";
-process.env.MONGO_URI = "mongodb://placeholder"; // overwritten below once memory server starts
+process.env.MONGO_URI = "mongodb://placeholder"; // overwritten below once connected
 process.env.UPLOAD_DIR = "uploads-test"; // isolated from the real dev uploads/ dir, wiped after each suite
 process.env.INTERNAL_API_SECRET = "test_internal_api_secret_at_least_32_characters_long";
 
@@ -13,11 +13,17 @@ import { MongoMemoryServer } from "mongodb-memory-server";
 import mongoose from "mongoose";
 import request from "supertest";
 
-let mongod: MongoMemoryServer;
+let mongod: MongoMemoryServer | undefined;
 
 beforeAll(async () => {
-  mongod = await MongoMemoryServer.create();
-  const uri = mongod.getUri();
+  const uri =
+    process.env.MONGO_TEST_URI ||
+    (
+      (mongod = await MongoMemoryServer.create({
+        instance: { storageEngine: "wiredTiger" },
+      })),
+      mongod.getUri()
+    );
   await mongoose.connect(uri);
 });
 
@@ -30,7 +36,9 @@ afterEach(async () => {
 
 afterAll(async () => {
   await mongoose.disconnect();
-  await mongod.stop();
+  if (mongod) {
+    await mongod.stop();
+  }
 
   const testUploadsDir = path.resolve(process.cwd(), process.env.UPLOAD_DIR!);
   fs.rmSync(testUploadsDir, { recursive: true, force: true });

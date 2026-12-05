@@ -13,4 +13,4 @@ async def evaluate_interview_answer(request: AnswerEvaluationRequest):
     if not request.user_answer.strip():
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Answer text cannot be empty.")
 
-    return interview_eval_service.evaluate_interview_answer(request)
+    return await interview_eval_service.evaluate_interview_answer_async(request)

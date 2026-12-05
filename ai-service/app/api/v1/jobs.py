@@ -1,5 +1,7 @@
-from fastapi import APIRouter, HTTPException, Query, status
-from typing import List, Optional, Dict, Any
+from fastapi import APIRouter, Depends, HTTPException, Query, status
+from typing import List, Optional, Dict, Any, Literal
+from pydantic import BaseModel, Field
+from app.middleware.auth import assert_user_owns, require_admin_role, require_user_id
 from app.models.job import JobModel, JobSearchQuery, JobMatchResult
 from app.models.candidate import CandidateProfile
 from app.services.vector_store import vector_store
@@ -12,41 +14,64 @@ router = APIRouter(prefix="/jobs", tags=["Jobs"])
 @router.post("/search")
 async def search_jobs(payload: JobSearchQuery):
     """
-    Genuine Semantic Search over dynamically indexed jobs.
-    Embeds query, performs vector similarity search, and filters by metadata.
+    Executes the 5-stage Hybrid Search + Cross-Encoder Reranking + MMR Pipeline
+    over dynamically indexed jobs, or lists active jobs with filters when query is blank.
     """
-    filters = {}
+    from app.services.search_pipeline import search_pipeline
+
+    filters: Dict[str, Any] = {}
     if payload.is_internship is not None:
         filters["is_internship"] = payload.is_internship
     if payload.workplace_type:
         filters["workplace_type"] = payload.workplace_type
     if payload.experience_level:
         filters["experience_level"] = payload.experience_level
+    if payload.location:
+        filters["location"] = payload.location
+    if payload.min_salary is not None:
+        filters["salary_min"] = payload.min_salary
+
+    cand_profile: Optional[CandidateProfile] = None
+    if payload.candidate_profile:
+        try:
+            cand_profile = CandidateProfile.model_validate(payload.candidate_profile)
+        except Exception:
+            cand_profile = None
 
     if payload.query and payload.query.strip():
-        q_vec = embedding_service.embed_query(payload.query)
-        scored = await vector_store.search_jobs(
-            query_vector=q_vec,
-            top_k=payload.limit,
-            filters=filters
+        return await search_pipeline.search(
+            payload.query.strip(),
+            candidate_id=payload.candidate_id,
+            candidate_profile=cand_profile,
+            explicit_filters=filters,
+            limit=payload.limit,
+            offset=payload.offset,
         )
-        return {
-            "query": payload.query,
-            "total_matches": len(scored),
-            "jobs": [
-                {
-                    "job": j.model_dump(),
-                    "semantic_similarity": round(score, 4)
-                }
-                for j, score in scored
-            ]
-        }
-    else:
-        all_jobs = await vector_store.list_all_jobs(limit=payload.limit, offset=payload.offset)
-        return {
-            "total_matches": len(all_jobs),
-            "jobs": [{"job": j.model_dump(), "semantic_similarity": 1.0} for j in all_jobs]
-        }
+
+    all_jobs = await vector_store.list_all_jobs(limit=min(200, payload.limit + payload.offset + 50), offset=0)
+    filtered = []
+    for j in all_jobs:
+        if filters.get("is_internship") is True and not j.is_internship:
+            continue
+        if filters.get("is_internship") is False and j.is_internship:
+            continue
+        if filters.get("workplace_type") and j.workplace_type.lower() != str(filters["workplace_type"]).lower():
+            continue
+        if filters.get("experience_level") and j.experience_level.lower() != str(filters["experience_level"]).lower():
+            continue
+        if filters.get("location") and str(filters["location"]).lower() not in j.location.lower():
+            continue
+        if payload.skills:
+            req_l = {s.lower() for s in (j.required_skills + j.preferred_skills)}
+            if not any(sk.lower() in req_l for sk in payload.skills):
+                continue
+        filtered.append(j)
+
+    paged = filtered[payload.offset : payload.offset + payload.limit]
+    return {
+        "total_matches": len(filtered),
+        "jobs": [{"job": j.model_dump(), "semantic_similarity": 1.0} for j in paged],
+    }
 
 @router.post("/recommend", response_model=List[JobMatchResult])
 async def recommend_jobs_for_candidate(
@@ -70,8 +95,30 @@ async def recommend_jobs_for_candidate(
     return ranked_results
 
 @router.get("/list", response_model=List[JobModel])
-async def list_jobs(limit: int = 50, offset: int = 0):
+async def list_jobs(limit: int = Query(50, ge=1, le=100), offset: int = Query(0, ge=0)):
     return await vector_store.list_all_jobs(limit=limit, offset=offset)
+
+
+@router.get("/crawl/health")
+async def get_crawl_health():
+    """Returns live job index counts and recent per-source crawl telemetry."""
+    from app.ingestion.crawler import crawler_service
+    return await crawler_service.get_crawl_health()
+
+
+@router.post("/crawl/trigger")
+async def trigger_full_crawl(
+    source: Optional[Literal["greenhouse", "lever", "ashby", "arbeitnow", "remotive"]] = None,
+    _admin: str = Depends(require_admin_role),
+):
+    """Triggers a crawl for a specific source or all configured sources (admin only)."""
+    from app.ingestion.crawler import crawler_service
+    if source:
+        result = await crawler_service.run_source_crawl(source)
+        return {"status": "completed", "results": [result]}
+    results = await crawler_service.run_all_sources()
+    return {"status": "completed", "results": results}
+
 
 @router.get("/{job_id}", response_model=JobModel)
 async def get_job(job_id: str):
@@ -80,10 +127,14 @@ async def get_job(job_id: str):
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Job {job_id} not found")
     return job
 
+
 @router.post("/ingest")
-async def trigger_job_ingestion(source: str = "curated"):
+async def trigger_job_ingestion(
+    source: Literal["curated", "arbeitnow"] = "curated",
+    _admin: str = Depends(require_admin_role),
+):
     """
-    Ingests fresh job listings into the dynamic persistent index.
+    Ingests fresh job listings into the dynamic persistent index (admin only).
     """
     if source == "arbeitnow":
         count = await job_ingestion_service.ingest_from_arbeitnow_feed()
@@ -99,31 +150,18 @@ async def trigger_job_ingestion(source: str = "curated"):
     }
 
 
+class JobFeedbackRequest(BaseModel):
+    candidate_id: Optional[str] = None
+    job_id: str = Field(..., min_length=1, max_length=128)
+    signal: Literal["save", "dismiss", "apply", "thumbs_up", "thumbs_down"]
+
+
 @router.post("/feedback")
-async def record_feedback(payload: dict):
+async def record_feedback(
+    payload: JobFeedbackRequest,
+    verified_user_id: str = Depends(require_user_id),
+):
     """Record match feedback (save|dismiss|apply|thumbs_up|thumbs_down) for personalisation."""
-    candidate_id = payload.get("candidate_id")
-    job_id = payload.get("job_id")
-    signal = payload.get("signal")
-    if not candidate_id or not job_id or not signal:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="candidate_id, job_id, and signal are required.")
-    ok = await vector_store.record_match_feedback(candidate_id, job_id, signal)
-    return {"status": "recorded" if ok else "ignored", "job_id": job_id, "signal": signal}
-
-
-@router.get("/crawl/health")
-async def get_crawl_health():
-    """Returns live job index counts and recent per-source crawl telemetry."""
-    from app.ingestion.crawler import crawler_service
-    return await crawler_service.get_crawl_health()
-
-
-@router.post("/crawl/trigger")
-async def trigger_full_crawl(source: Optional[str] = None):
-    """Triggers a crawl for a specific source or all configured sources."""
-    from app.ingestion.crawler import crawler_service
-    if source:
-        result = await crawler_service.run_source_crawl(source)
-        return {"status": "completed", "results": [result]}
-    results = await crawler_service.run_all_sources()
-    return {"status": "completed", "results": results}
+    owner_id = assert_user_owns(verified_user_id, payload.candidate_id)
+    ok = await vector_store.record_match_feedback(owner_id, payload.job_id, payload.signal)
+    return {"status": "recorded" if ok else "ignored", "job_id": payload.job_id, "signal": payload.signal}

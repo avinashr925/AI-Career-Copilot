@@ -49,6 +49,10 @@ const vectorCache = new Map<string, { timestamp: number; result: any }>();
 const CACHE_TTL_MS = 10 * 60 * 1000;
 
 export const recommendationService = {
+  invalidateUserCache(userId: string) {
+    vectorCache.delete(`role_fit_${userId}`);
+  },
+
   async predictRoleFit(userId: string) {
     const cacheKey = `role_fit_${userId}`;
     const cached = vectorCache.get(cacheKey);
@@ -65,7 +69,7 @@ export const recommendationService = {
       }
     }
 
-    if (!resume || !resume.rawText) {
+    if (!resume) {
       return {
         hasResume: false,
         message: "Upload your resume to see personalized role fit predictions.",
@@ -76,7 +80,7 @@ export const recommendationService = {
     }
 
     const candidateSkills: string[] = resume.parsedSections?.skills || [];
-    const candidateText = `${resume.rawText} ${candidateSkills.join(" ")}`.trim();
+    const candidateText = `${resume.rawText || ""} ${resume.parsedSections?.summary || ""} ${candidateSkills.join(" ")}`.trim();
 
     const allVocab = Array.from(new Set(ROLE_BENCHMARKS.flatMap(r => r.skills)));
     const candidateVector = vectorizerService.computeTfIdfVector(candidateText, allVocab);
@@ -126,7 +130,7 @@ export const recommendationService = {
 
   async getEvaluationMetrics() {
     try {
-      const evalReport = await aiClientService.runEvaluation(3);
+      const evalReport = await aiClientService.getLatestEvaluation();
       if (!evalReport?.models_comparison?.hybrid_retrieval_production) {
         throw new Error("AI service evaluation returned an unexpected payload.");
       }

@@ -1,4 +1,5 @@
 import crypto from "crypto";
+import { v4 as uuidv4 } from "uuid";
 import { OAuth2Client } from "google-auth-library";
 import { User, IUser } from "./models/User.model";
 import { RefreshToken } from "./models/RefreshToken.model";
@@ -8,7 +9,24 @@ import { sendMail, verificationEmailTemplate, resetPasswordEmailTemplate } from 
 import { BadRequestError, ConflictError, NotFoundError, UnauthorizedError } from "@utils/AppError";
 import { env } from "@config/env";
 
-const googleClient = env.GOOGLE_CLIENT_ID ? new OAuth2Client(env.GOOGLE_CLIENT_ID) : null;
+function getGoogleCallbackUrl(): string {
+  return env.GOOGLE_CALLBACK_URL || `http://localhost:${env.PORT}/api/v1/auth/google/callback`;
+}
+
+let cachedGoogleClient: { key: string; client: OAuth2Client } | null = null;
+
+function getGoogleOAuthClient(): OAuth2Client | null {
+  if (!env.GOOGLE_CLIENT_ID) return null;
+  const cb = getGoogleCallbackUrl();
+  const key = `${env.GOOGLE_CLIENT_ID}:${env.GOOGLE_CLIENT_SECRET || ""}:${cb}`;
+  if (!cachedGoogleClient || cachedGoogleClient.key !== key) {
+    cachedGoogleClient = {
+      key,
+      client: new OAuth2Client(env.GOOGLE_CLIENT_ID, env.GOOGLE_CLIENT_SECRET || undefined, cb),
+    };
+  }
+  return cachedGoogleClient.client;
+}
 
 function hashToken(raw: string): string {
   return crypto.createHash("sha256").update(raw).digest("hex");
@@ -28,32 +46,63 @@ interface TokenPair {
   refreshToken: string;
 }
 
-async function issueTokenPair(user: IUser, device: DeviceInfo): Promise<TokenPair> {
+async function issueTokenPair(user: IUser, device: DeviceInfo, familyId?: string): Promise<TokenPair> {
+  const family = familyId || uuidv4();
   const accessToken = signAccessToken({
     sub: user._id.toString(),
     role: user.role,
     emailVerified: user.isEmailVerified,
+    tokenVersion: user.tokenVersion ?? 0,
   });
 
-  const expiresAt = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000); // 30d ceiling; JWT exp still governs validity
+  const expiresAt = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000);
 
   const doc = await RefreshToken.create({
     user: user._id,
-    tokenHash: "pending",
+    family,
+    tokenHash: `pending_${uuidv4()}`,
     userAgent: device.userAgent,
     ip: device.ip,
     expiresAt,
   });
 
-  const refreshToken = signRefreshToken({ sub: user._id.toString(), tokenId: doc._id.toString() });
+  const refreshToken = signRefreshToken({ sub: user._id.toString(), tokenId: doc._id.toString(), family });
   doc.tokenHash = hashToken(refreshToken);
   await doc.save();
 
   return { accessToken, refreshToken };
 }
 
+async function completeGoogleLogin(
+  payload: { sub: string; email: string; name?: string; picture?: string },
+  device: DeviceInfo
+) {
+  let user = await User.findOne({ email: payload.email.toLowerCase() });
+
+  if (!user) {
+    user = await User.create({
+      name: payload.name ?? payload.email.split("@")[0],
+      email: payload.email.toLowerCase(),
+      provider: "google",
+      googleId: payload.sub,
+      isEmailVerified: true,
+      avatarUrl: payload.picture,
+    });
+  } else if (!user.googleId) {
+    user.googleId = payload.sub;
+    user.isEmailVerified = true;
+    await user.save();
+  }
+
+  user.lastLoginAt = new Date();
+  await user.save();
+
+  const tokens = await issueTokenPair(user, device);
+  return { user, tokens };
+}
+
 export const authService = {
-  async register(input: { name: string; email: string; password: string }): Promise<IUser> {
+  async register(input: { name: string; email: string; password: string }): Promise<{ user: IUser; emailDispatched: boolean }> {
     const existing = await User.findOne({ email: input.email });
     if (existing) {
       throw new ConflictError("An account with this email already exists", "EMAIL_TAKEN");
@@ -72,13 +121,32 @@ export const authService = {
     });
 
     const verifyUrl = `${env.CLIENT_URL}/verify-email?token=${rawVerifyToken}`;
-    await sendMail({
+    const { sent } = await sendMail({
       to: user.email,
       subject: "Verify your Career Copilot account",
       html: verificationEmailTemplate(user.name, verifyUrl),
     });
 
-    return user;
+    return { user, emailDispatched: sent };
+  },
+
+  async resendVerification(email: string): Promise<{ emailDispatched: boolean }> {
+    const user = await User.findOne({ email });
+    if (!user || user.isEmailVerified) {
+      return { emailDispatched: false };
+    }
+    const rawVerifyToken = generateRawToken();
+    user.emailVerificationTokenHash = hashToken(rawVerifyToken);
+    user.emailVerificationExpires = new Date(Date.now() + 24 * 60 * 60 * 1000);
+    await user.save();
+
+    const verifyUrl = `${env.CLIENT_URL}/verify-email?token=${rawVerifyToken}`;
+    const { sent } = await sendMail({
+      to: user.email,
+      subject: "Verify your Career Copilot account",
+      html: verificationEmailTemplate(user.name, verifyUrl),
+    });
+    return { emailDispatched: sent };
   },
 
   async login(email: string, password: string, device: DeviceInfo) {
@@ -100,39 +168,75 @@ export const authService = {
   },
 
   async loginWithGoogle(idToken: string, device: DeviceInfo) {
-    if (!googleClient) {
+    const googleClient = getGoogleOAuthClient();
+    if (!googleClient || !env.GOOGLE_CLIENT_ID) {
       throw new BadRequestError("Google sign-in is not configured", "GOOGLE_NOT_CONFIGURED");
     }
 
     const ticket = await googleClient.verifyIdToken({ idToken, audience: env.GOOGLE_CLIENT_ID });
     const payload = ticket.getPayload();
-    if (!payload?.email) {
-      throw new UnauthorizedError("Invalid Google token");
+    if (!payload?.email || payload.email_verified !== true) {
+      throw new UnauthorizedError("Google account email must be verified", "GOOGLE_EMAIL_UNVERIFIED");
     }
 
-    let user = await User.findOne({ email: payload.email.toLowerCase() });
+    return completeGoogleLogin(
+      {
+        sub: payload.sub,
+        email: payload.email,
+        name: payload.name,
+        picture: payload.picture,
+      },
+      device
+    );
+  },
 
-    if (!user) {
-      user = await User.create({
-        name: payload.name ?? payload.email.split("@")[0],
-        email: payload.email.toLowerCase(),
-        provider: "google",
-        googleId: payload.sub,
-        isEmailVerified: true, // Google has already verified this address
-        avatarUrl: payload.picture,
-      });
-    } else if (!user.googleId) {
-      // Existing local account signing in with Google for the first time — link it.
-      user.googleId = payload.sub;
-      user.isEmailVerified = true;
-      await user.save();
+  getGoogleAuthorizationUrl(state: string): string {
+    const googleClient = getGoogleOAuthClient();
+    if (!googleClient || !env.GOOGLE_CLIENT_ID || !env.GOOGLE_CLIENT_SECRET) {
+      throw new BadRequestError("Google OAuth web flow is not configured", "GOOGLE_NOT_CONFIGURED");
     }
 
-    user.lastLoginAt = new Date();
-    await user.save();
+    return googleClient.generateAuthUrl({
+      access_type: "online",
+      scope: ["openid", "email", "profile"],
+      state,
+      prompt: "select_account",
+      redirect_uri: getGoogleCallbackUrl(),
+    });
+  },
 
-    const tokens = await issueTokenPair(user, device);
-    return { user, tokens };
+  async loginWithGoogleCode(code: string, device: DeviceInfo) {
+    const googleClient = getGoogleOAuthClient();
+    if (!googleClient || !env.GOOGLE_CLIENT_ID || !env.GOOGLE_CLIENT_SECRET) {
+      throw new BadRequestError("Google OAuth web flow is not configured", "GOOGLE_NOT_CONFIGURED");
+    }
+
+    const { tokens: googleTokens } = await googleClient.getToken({
+      code,
+      redirect_uri: getGoogleCallbackUrl(),
+    });
+    if (!googleTokens.id_token) {
+      throw new UnauthorizedError("Google did not return a valid ID token", "GOOGLE_TOKEN_MISSING");
+    }
+
+    const ticket = await googleClient.verifyIdToken({
+      idToken: googleTokens.id_token,
+      audience: env.GOOGLE_CLIENT_ID,
+    });
+    const payload = ticket.getPayload();
+    if (!payload?.email || payload.email_verified !== true) {
+      throw new UnauthorizedError("Google account email must be verified", "GOOGLE_EMAIL_UNVERIFIED");
+    }
+
+    return completeGoogleLogin(
+      {
+        sub: payload.sub,
+        email: payload.email,
+        name: payload.name,
+        picture: payload.picture,
+      },
+      device
+    );
   },
 
   async refresh(rawRefreshToken: string, device: DeviceInfo): Promise<TokenPair> {
@@ -144,15 +248,26 @@ export const authService = {
     }
 
     const stored = await RefreshToken.findById(payload.tokenId);
-    if (!stored || stored.revoked || stored.expiresAt < new Date()) {
-      throw new UnauthorizedError("Refresh token has been revoked", "REFRESH_REVOKED");
+    if (!stored || stored.expiresAt < new Date()) {
+      throw new UnauthorizedError("Refresh token has expired or is invalid", "REFRESH_REVOKED");
     }
 
     const incomingHash = hashToken(rawRefreshToken);
+
+    // Real reuse detection: if a rotated token (already revoked with replacedByTokenHash) is replayed,
+    // revoke the entire token family immediately!
+    if (stored.revoked && stored.replacedByTokenHash) {
+      await RefreshToken.updateMany({ user: stored.user, family: stored.family }, { revoked: true });
+      throw new UnauthorizedError("Token reuse detected — session family revoked", "TOKEN_REUSE_DETECTED");
+    }
+
+    if (stored.revoked) {
+      throw new UnauthorizedError("Refresh token has been revoked", "REFRESH_REVOKED");
+    }
+
     if (stored.tokenHash !== incomingHash) {
-      // Token reuse detected — someone is replaying an old token. Revoke the whole chain.
-      await RefreshToken.updateMany({ user: stored.user }, { revoked: true });
-      throw new UnauthorizedError("Token reuse detected — all sessions revoked", "TOKEN_REUSE_DETECTED");
+      await RefreshToken.updateMany({ user: stored.user, family: stored.family }, { revoked: true });
+      throw new UnauthorizedError("Token reuse detected — session family revoked", "TOKEN_REUSE_DETECTED");
     }
 
     const user = await User.findById(stored.user);
@@ -160,10 +275,12 @@ export const authService = {
       throw new UnauthorizedError("User no longer exists");
     }
 
+    const nextPair = await issueTokenPair(user, device, stored.family);
     stored.revoked = true;
+    stored.replacedByTokenHash = hashToken(nextPair.refreshToken);
     await stored.save();
 
-    return issueTokenPair(user, device);
+    return nextPair;
   },
 
   async logout(rawRefreshToken: string): Promise<void> {
@@ -171,7 +288,7 @@ export const authService = {
       const payload = verifyRefreshToken(rawRefreshToken);
       await RefreshToken.findByIdAndUpdate(payload.tokenId, { revoked: true });
     } catch {
-      // Already invalid/expired — logout is idempotent, nothing further to do.
+      // Already invalid/expired — logout is idempotent.
     }
   },
 
@@ -195,7 +312,6 @@ export const authService = {
   async forgotPassword(email: string): Promise<void> {
     const user = await User.findOne({ email });
     if (!user) {
-      // Do not reveal whether an account exists.
       return;
     }
 
@@ -226,9 +342,9 @@ export const authService = {
     user.passwordHash = await hashPassword(newPassword);
     user.passwordResetTokenHash = undefined;
     user.passwordResetExpires = undefined;
+    user.tokenVersion = (user.tokenVersion ?? 0) + 1;
     await user.save();
 
-    // Invalidate all existing sessions on password change.
     await RefreshToken.updateMany({ user: user._id }, { revoked: true });
   },
 

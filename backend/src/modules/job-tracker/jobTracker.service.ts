@@ -1,6 +1,10 @@
 import { JobApplication, IJobApplication } from "./models/JobApplication.model";
 import { NotFoundError } from "@utils/AppError";
 
+function escapeRegExp(str: string): string {
+  return str.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
 export const jobTrackerService = {
   async createJob(userId: string, input: any): Promise<IJobApplication> {
     const timelineEntry = {
@@ -30,10 +34,13 @@ export const jobTrackerService = {
     }
 
     if (filters.search) {
-      query.$or = [
-        { company: { $regex: filters.search, $options: "i" } },
-        { role: { $regex: filters.search, $options: "i" } },
-      ];
+      const safeSearch = escapeRegExp(String(filters.search).trim().slice(0, 100));
+      if (safeSearch) {
+        query.$or = [
+          { company: { $regex: safeSearch, $options: "i" } },
+          { role: { $regex: safeSearch, $options: "i" } },
+        ];
+      }
     }
 
     const sortOption: any = {};
@@ -45,8 +52,8 @@ export const jobTrackerService = {
       sortOption.createdAt = -1;
     }
 
-    const page = options.page || 1;
-    const limit = options.limit || 50;
+    const page = Math.max(Number(options.page) || 1, 1);
+    const limit = Math.min(Math.max(Number(options.limit) || 50, 1), 100);
     const skip = (page - 1) * limit;
 
     const [jobs, total] = await Promise.all([

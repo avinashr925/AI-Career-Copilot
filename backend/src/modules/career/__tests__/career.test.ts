@@ -7,7 +7,7 @@ const app = createApp();
 describe("Career Intelligence Module", () => {
   let authHeader: string;
 
-  beforeAll(async () => {
+  beforeEach(async () => {
     const creds = await registerTestUserAndGetToken(app);
     authHeader = creds.authHeader;
   });
@@ -51,5 +51,20 @@ describe("Career Intelligence Module", () => {
     expect(res.status).toBe(200);
     expect(res.body.success).toBe(true);
     expect(res.body.data.bands).toBeDefined();
+  });
+
+  it("persists roadmap milestone completion across requests", async () => {
+    const patchRes = await request(app)
+      .patch("/api/v1/career/roadmap/milestone")
+      .set("Authorization", authHeader)
+      .send({
+        targetRole: "Backend Engineer",
+        milestoneId: "week_1_2_foundation",
+        completed: true,
+      });
+
+    expect(patchRes.status).toBe(200);
+    expect(patchRes.body.data.completedMilestones).toContain("week_1_2_foundation");
+    expect(patchRes.body.data.completionPercentage).toBe(25);
   });
 });

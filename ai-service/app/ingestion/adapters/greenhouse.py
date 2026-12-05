@@ -1,5 +1,6 @@
 from datetime import datetime
 from typing import List, Optional
+from urllib.parse import quote
 import httpx
 
 from app.ingestion.adapters.base import JobSourceAdapter, RawJobPosting, fetch_json_with_retry
@@ -16,7 +17,7 @@ class GreenhouseAdapter(JobSourceAdapter):
     ) -> List[RawJobPosting]:
         if not board_token:
             return []
-        url = f"https://boards-api.greenhouse.io/v1/boards/{board_token}/jobs?content=true"
+        url = f"https://boards-api.greenhouse.io/v1/boards/{quote(board_token, safe='')}/jobs?content=true"
         data = await fetch_json_with_retry(client, url)
         if not data or not isinstance(data, dict):
             return []

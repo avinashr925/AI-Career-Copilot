@@ -13,7 +13,11 @@ export default function EvalsPage() {
   });
 
   const runMutation = useMutation({
-    mutationFn: () => apiFetch("/evaluation/suite/run?fast=true", { method: "POST" }),
+    mutationFn: () =>
+      apiFetch("/evaluation/suite/run?fast=true", {
+        method: "POST",
+        timeoutMs: 120000,
+      }),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ["eval-suite"] }),
   });
 

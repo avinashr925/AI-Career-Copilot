@@ -7,7 +7,7 @@ const app = createApp();
 describe("Admin Module", () => {
   let authHeader: string;
 
-  beforeAll(async () => {
+  beforeEach(async () => {
     const credentials = {
       name: "Admin User",
       email: "admin_test@example.com",

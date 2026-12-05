@@ -31,12 +31,17 @@ export default function ProfilePage() {
   const [name, setName] = useState(user?.name || "");
   const [college, setCollege] = useState(user?.onboarding?.college || "");
   const [degree, setDegree] = useState(user?.onboarding?.degree || "");
+  const [branch, setBranch] = useState(user?.onboarding?.branch || "");
   const [graduationYear, setGraduationYear] = useState(user?.onboarding?.graduationYear || new Date().getFullYear());
   const [currentSemester, setCurrentSemester] = useState(user?.onboarding?.currentSemester || 1);
   const [cgpa, setCgpa] = useState(user?.onboarding?.cgpa || 8.5);
 
   const [targetRole, setTargetRole] = useState(user?.onboarding?.targetRole || "");
   const [experienceLevel, setExperienceLevel] = useState(user?.onboarding?.experienceLevel || "student");
+  const [workModePreference, setWorkModePreference] = useState(user?.onboarding?.workModePreference || "any");
+  const [jobTypePreference, setJobTypePreference] = useState(user?.onboarding?.jobTypePreference || "both");
+  const [preferredLocations, setPreferredLocations] = useState<string[]>(user?.onboarding?.preferredLocations || []);
+  const [locationInput, setLocationInput] = useState("");
   const [careerGoals, setCareerGoals] = useState(user?.onboarding?.careerGoals || "");
   const [shortTermGoal, setShortTermGoal] = useState(user?.onboarding?.shortTermGoal || "");
   const [longTermGoal, setLongTermGoal] = useState(user?.onboarding?.longTermGoal || "");
@@ -80,11 +85,15 @@ export default function ProfilePage() {
           name,
           college,
           degree,
+          branch,
           graduationYear: Number(graduationYear),
           currentSemester: Number(currentSemester),
           cgpa: Number(cgpa),
           targetRole,
           experienceLevel,
+          workModePreference,
+          jobTypePreference,
+          preferredLocations,
           careerGoals,
           shortTermGoal,
           longTermGoal,
@@ -121,21 +130,15 @@ export default function ProfilePage() {
       const formData = new FormData();
       formData.append("resume", resumeFile);
 
-      const token = localStorage.getItem("accessToken");
-      const res = await fetch("http://localhost:4000/api/v1/profile/onboarding/resume", {
+      await apiFetch("/profile/onboarding/resume", {
         method: "POST",
-        headers: {
-          ...(token ? { Authorization: `Bearer ${token}` } : {}),
-        },
         body: formData,
+        timeoutMs: 30000,
       });
 
-      const resData = await res.json();
-      if (!res.ok) {
-        throw new Error(resData?.error?.message || "Failed to upload resume");
-      }
-
       await fetchUser();
+      queryClient.invalidateQueries({ queryKey: ["user-resumes"] });
+      queryClient.invalidateQueries({ queryKey: ["primary-resume"] });
       setSuccess("Resume replaced successfully!");
       setResumeFile(null);
     } catch (err: any) {
@@ -163,29 +166,29 @@ export default function ProfilePage() {
     <div className="space-y-8 max-w-4xl animate-in fade-in duration-300">
       {/* Header */}
       <div>
-        <h1 className="text-2xl font-bold text-white flex items-center gap-2">
+        <h1 className="text-2xl font-bold text-slate-900 dark:text-white flex items-center gap-2">
           Candidate Profile
-          <User className="w-5 h-5 text-indigo-400" />
+          <User className="w-5 h-5 text-indigo-500" />
         </h1>
-        <p className="text-sm text-gray-400">Configure your professional details, university metrics, coding profiles, and skills matrix</p>
+        <p className="text-sm text-slate-500 dark:text-gray-400">Configure your professional details, university metrics, coding profiles, and skills matrix</p>
       </div>
 
       {success && (
-        <div className="p-4 rounded-xl bg-emerald-500/10 border border-emerald-500/20 text-emerald-400 text-xs flex items-center gap-2">
+        <div className="p-4 rounded-xl bg-emerald-50 dark:bg-emerald-500/10 border border-emerald-200 dark:border-emerald-500/20 text-emerald-700 dark:text-emerald-400 text-xs flex items-center gap-2">
           <CheckCircle2 className="w-4 h-4" />
           <span>{success}</span>
         </div>
       )}
 
       {error && (
-        <div className="p-4 rounded-xl bg-red-500/10 border border-red-500/20 text-red-400 text-xs flex items-center gap-2">
+        <div className="p-4 rounded-xl bg-rose-50 dark:bg-red-500/10 border border-rose-200 dark:border-red-500/20 text-rose-700 dark:text-red-400 text-xs flex items-center gap-2">
           <AlertCircle className="w-4 h-4" />
           <span>{error}</span>
         </div>
       )}
 
       {/* Tabs */}
-      <div className="flex gap-2 overflow-x-auto border-b border-gray-800 pb-px text-xs font-semibold">
+      <div className="flex gap-2 overflow-x-auto border-b border-slate-200 dark:border-gray-800 pb-px text-xs font-semibold">
         {[
           { key: "academics", label: "Academics", icon: GraduationCap },
           { key: "career", label: "Career Goals", icon: Briefcase },
@@ -198,15 +201,16 @@ export default function ProfilePage() {
           return (
             <button
               key={tab.key}
+              type="button"
               onClick={() => {
                 setActiveTab(tab.key as any);
                 setError("");
                 setSuccess("");
               }}
-              className={`flex items-center gap-2 px-4 py-3 border-b-2 transition-all ${
+              className={`flex items-center gap-2 px-4 py-3 border-b-2 transition-all whitespace-nowrap ${
                 active
-                  ? "border-indigo-500 text-indigo-400 font-bold"
-                  : "border-transparent text-gray-400 hover:text-white"
+                  ? "border-indigo-500 text-indigo-600 dark:text-indigo-400 font-bold"
+                  : "border-transparent text-slate-500 dark:text-gray-400 hover:text-slate-900 dark:hover:text-white"
               }`}
             >
               <Icon className="w-4 h-4" />
@@ -221,68 +225,78 @@ export default function ProfilePage() {
         {/* Academics Tab */}
         {activeTab === "academics" && (
           <div className="p-6 rounded-2xl glass-card space-y-4">
-            <h3 className="text-sm font-bold text-white flex items-center gap-2">
-              <GraduationCap className="w-4 h-4 text-indigo-400" /> Academic Credentials
+            <h3 className="text-sm font-bold text-slate-900 dark:text-white flex items-center gap-2">
+              <GraduationCap className="w-4 h-4 text-indigo-500" /> Academic Credentials
             </h3>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div className="space-y-1.5">
-                <label className="font-semibold text-gray-400">Display Name</label>
+                <label className="font-semibold text-slate-600 dark:text-gray-400">Display Name</label>
                 <input
                   type="text"
                   required
-                  className="w-full bg-gray-950 border border-surface-border rounded-xl px-3 py-2 text-white"
+                  className="w-full bg-slate-50 dark:bg-gray-950 border border-slate-200 dark:border-surface-border rounded-xl px-3 py-2 text-slate-900 dark:text-white"
                   value={name}
                   onChange={(e) => setName(e.target.value)}
                 />
               </div>
 
               <div className="space-y-1.5">
-                <label className="font-semibold text-gray-400">University Name</label>
+                <label className="font-semibold text-slate-600 dark:text-gray-400">University Name</label>
                 <input
                   type="text"
-                  className="w-full bg-gray-950 border border-surface-border rounded-xl px-3 py-2 text-white"
+                  className="w-full bg-slate-50 dark:bg-gray-950 border border-slate-200 dark:border-surface-border rounded-xl px-3 py-2 text-slate-900 dark:text-white"
                   value={college}
                   onChange={(e) => setCollege(e.target.value)}
                 />
               </div>
 
               <div className="space-y-1.5">
-                <label className="font-semibold text-gray-400">Degree & Specialization</label>
+                <label className="font-semibold text-slate-600 dark:text-gray-400">Degree</label>
                 <input
                   type="text"
-                  className="w-full bg-gray-950 border border-surface-border rounded-xl px-3 py-2 text-white"
+                  className="w-full bg-slate-50 dark:bg-gray-950 border border-slate-200 dark:border-surface-border rounded-xl px-3 py-2 text-slate-900 dark:text-white"
                   value={degree}
                   onChange={(e) => setDegree(e.target.value)}
                 />
               </div>
 
               <div className="space-y-1.5">
-                <label className="font-semibold text-gray-400">Graduation Year</label>
+                <label className="font-semibold text-slate-600 dark:text-gray-400">Branch / Specialization</label>
+                <input
+                  type="text"
+                  className="w-full bg-slate-50 dark:bg-gray-950 border border-slate-200 dark:border-surface-border rounded-xl px-3 py-2 text-slate-900 dark:text-white"
+                  value={branch}
+                  onChange={(e) => setBranch(e.target.value)}
+                />
+              </div>
+
+              <div className="space-y-1.5">
+                <label className="font-semibold text-slate-600 dark:text-gray-400">Graduation Year</label>
                 <input
                   type="number"
-                  className="w-full bg-gray-950 border border-surface-border rounded-xl px-3 py-2 text-white"
+                  className="w-full bg-slate-50 dark:bg-gray-950 border border-slate-200 dark:border-surface-border rounded-xl px-3 py-2 text-slate-900 dark:text-white"
                   value={graduationYear}
                   onChange={(e) => setGraduationYear(Number(e.target.value))}
                 />
               </div>
 
               <div className="space-y-1.5">
-                <label className="font-semibold text-gray-400">Current Semester</label>
+                <label className="font-semibold text-slate-600 dark:text-gray-400">Current Semester</label>
                 <input
                   type="number"
-                  className="w-full bg-gray-950 border border-surface-border rounded-xl px-3 py-2 text-white"
+                  className="w-full bg-slate-50 dark:bg-gray-950 border border-slate-200 dark:border-surface-border rounded-xl px-3 py-2 text-slate-900 dark:text-white"
                   value={currentSemester}
                   onChange={(e) => setCurrentSemester(Number(e.target.value))}
                 />
               </div>
 
               <div className="space-y-1.5">
-                <label className="font-semibold text-gray-400">CGPA / GPA Score</label>
+                <label className="font-semibold text-slate-600 dark:text-gray-400">CGPA / GPA Score</label>
                 <input
                   type="number"
                   step="0.01"
-                  className="w-full bg-gray-950 border border-surface-border rounded-xl px-3 py-2 text-white"
+                  className="w-full bg-slate-50 dark:bg-gray-950 border border-slate-200 dark:border-surface-border rounded-xl px-3 py-2 text-slate-900 dark:text-white"
                   value={cgpa}
                   onChange={(e) => setCgpa(Number(e.target.value))}
                 />
@@ -294,25 +308,25 @@ export default function ProfilePage() {
         {/* Career Goals Tab */}
         {activeTab === "career" && (
           <div className="p-6 rounded-2xl glass-card space-y-4">
-            <h3 className="text-sm font-bold text-white flex items-center gap-2">
-              <Briefcase className="w-4 h-4 text-indigo-400" /> Career Alignment
+            <h3 className="text-sm font-bold text-slate-900 dark:text-white flex items-center gap-2">
+              <Briefcase className="w-4 h-4 text-indigo-500" /> Career Alignment
             </h3>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div className="space-y-1.5">
-                <label className="font-semibold text-gray-400">Target Role Title</label>
+                <label className="font-semibold text-slate-600 dark:text-gray-400">Target Role Title</label>
                 <input
                   type="text"
-                  className="w-full bg-gray-950 border border-surface-border rounded-xl px-3 py-2 text-white"
+                  className="w-full bg-slate-50 dark:bg-gray-950 border border-slate-200 dark:border-surface-border rounded-xl px-3 py-2 text-slate-900 dark:text-white"
                   value={targetRole}
                   onChange={(e) => setTargetRole(e.target.value)}
                 />
               </div>
 
               <div className="space-y-1.5">
-                <label className="font-semibold text-gray-400">Experience Level Bracket</label>
+                <label className="font-semibold text-slate-600 dark:text-gray-400">Experience Level Bracket</label>
                 <select
-                  className="w-full bg-gray-950 border border-surface-border rounded-xl px-3 py-2 text-white focus:outline-none"
+                  className="w-full bg-slate-50 dark:bg-gray-950 border border-slate-200 dark:border-surface-border rounded-xl px-3 py-2 text-slate-900 dark:text-white focus:outline-none"
                   value={experienceLevel}
                   onChange={(e) => setExperienceLevel(e.target.value)}
                 >
@@ -320,6 +334,60 @@ export default function ProfilePage() {
                   <option value="fresher">Fresher</option>
                   <option value="professional">Professional</option>
                 </select>
+              </div>
+
+              <div className="space-y-1.5">
+                <label className="font-semibold text-slate-600 dark:text-gray-400">Work Mode Preference</label>
+                <select
+                  className="w-full bg-slate-50 dark:bg-gray-950 border border-slate-200 dark:border-surface-border rounded-xl px-3 py-2 text-slate-900 dark:text-white focus:outline-none"
+                  value={workModePreference}
+                  onChange={(e) => setWorkModePreference(e.target.value)}
+                >
+                  <option value="any">Any</option>
+                  <option value="remote">Remote</option>
+                  <option value="hybrid">Hybrid</option>
+                  <option value="onsite">On-site</option>
+                </select>
+              </div>
+
+              <div className="space-y-1.5">
+                <label className="font-semibold text-slate-600 dark:text-gray-400">Opportunity Type</label>
+                <select
+                  className="w-full bg-slate-50 dark:bg-gray-950 border border-slate-200 dark:border-surface-border rounded-xl px-3 py-2 text-slate-900 dark:text-white focus:outline-none"
+                  value={jobTypePreference}
+                  onChange={(e) => setJobTypePreference(e.target.value)}
+                >
+                  <option value="both">Internships &amp; Full-time</option>
+                  <option value="internship">Internship</option>
+                  <option value="full-time">Full-time</option>
+                </select>
+              </div>
+            </div>
+
+            <div className="space-y-1.5">
+              <label className="font-semibold text-slate-600 dark:text-gray-400">Preferred Locations (Press enter to add)</label>
+              <input
+                type="text"
+                className="w-full bg-slate-50 dark:bg-gray-950 border border-slate-200 dark:border-surface-border rounded-xl px-3 py-2 text-slate-900 dark:text-white"
+                value={locationInput}
+                onChange={(e) => setLocationInput(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") {
+                    e.preventDefault();
+                    if (locationInput.trim() && !preferredLocations.includes(locationInput.trim())) {
+                      setPreferredLocations([...preferredLocations, locationInput.trim()]);
+                      setLocationInput("");
+                    }
+                  }
+                }}
+              />
+              <div className="flex flex-wrap gap-1 mt-1">
+                {preferredLocations.map((loc) => (
+                  <span key={loc} className="px-2 py-0.5 rounded bg-indigo-50 dark:bg-indigo-950 border border-indigo-200 dark:border-indigo-800 text-[10px] text-indigo-700 dark:text-indigo-300 flex items-center gap-1">
+                    {loc}
+                    <button type="button" onClick={() => setPreferredLocations(preferredLocations.filter((l) => l !== loc))}>&times;</button>
+                  </span>
+                ))}
               </div>
             </div>
 
@@ -585,17 +653,17 @@ export default function ProfilePage() {
       {/* Resume Tab */}
       {activeTab === "resume" && (
         <div className="p-6 rounded-2xl glass-card space-y-6 text-xs">
-          <h3 className="text-sm font-bold text-white flex items-center gap-2">
-            <FileText className="w-4 h-4 text-indigo-400" /> Active Resume File
+          <h3 className="text-sm font-bold text-slate-900 dark:text-white flex items-center gap-2">
+            <FileText className="w-4 h-4 text-indigo-500" /> Active Resume File
           </h3>
 
           {user?.onboarding?.resume ? (
-            <div className="p-4 rounded-xl bg-gray-950 border border-gray-800 flex items-center justify-between gap-4">
+            <div className="p-4 rounded-xl bg-slate-50 dark:bg-gray-950 border border-slate-200 dark:border-gray-800 flex items-center justify-between gap-4">
               <div className="flex items-center gap-3">
                 <FileText className="w-8 h-8 text-indigo-500" />
                 <div>
-                  <p className="font-bold text-white text-xs">{user.onboarding.resume.originalName}</p>
-                  <p className="text-[10px] text-gray-500 mt-0.5">
+                  <p className="font-bold text-slate-900 dark:text-white text-xs">{user.onboarding.resume.originalName}</p>
+                  <p className="text-[10px] text-slate-500 dark:text-gray-400 mt-0.5">
                     {(user.onboarding.resume.size / 1024).toFixed(1)} KB • Uploaded{" "}
                     {new Date(user.onboarding.resume.uploadedAt).toLocaleDateString()}
                   </p>
@@ -605,33 +673,34 @@ export default function ProfilePage() {
               <button
                 type="button"
                 onClick={handleResumeDelete}
-                className="p-2 rounded-xl bg-red-500/10 hover:bg-red-500/20 text-red-400 border border-red-500/20 transition-all"
+                className="p-2 rounded-xl bg-rose-50 dark:bg-red-500/10 hover:bg-rose-100 dark:hover:bg-red-500/20 text-rose-600 dark:text-red-400 border border-rose-200 dark:border-red-500/20 transition-all"
                 title="Delete Resume"
+                aria-label="Delete active resume"
               >
                 <Trash2 className="w-4 h-4" />
               </button>
             </div>
           ) : (
-            <div className="p-6 rounded-xl border border-dashed border-gray-800 text-center text-gray-500">
+            <div className="p-6 rounded-xl border border-dashed border-slate-300 dark:border-gray-800 text-center text-slate-500 dark:text-gray-400">
               No active resume uploaded yet. Select a file below to upload.
             </div>
           )}
 
-          <div className="p-6 rounded-xl bg-gray-950 border border-gray-800 space-y-4">
-            <h4 className="font-bold text-white">Replace or Upload New Resume</h4>
+          <div className="p-6 rounded-xl bg-slate-50 dark:bg-gray-950 border border-slate-200 dark:border-gray-800 space-y-4">
+            <h4 className="font-bold text-slate-900 dark:text-white">Replace or Upload New Resume</h4>
             <div className="flex items-center gap-3">
               <input
                 type="file"
-                accept=".pdf,.docx"
+                accept=".pdf,.docx,.txt"
                 id="profileResumeReplace"
                 className="hidden"
                 onChange={(e) => setResumeFile(e.target.files?.[0] || null)}
               />
               <label
                 htmlFor="profileResumeReplace"
-                className="flex-1 py-2 px-4 rounded-xl bg-gray-900 border border-gray-800 text-center font-semibold text-gray-300 cursor-pointer"
+                className="flex-1 py-2 px-4 rounded-xl bg-white dark:bg-gray-900 border border-slate-200 dark:border-gray-800 text-center font-semibold text-slate-700 dark:text-gray-300 cursor-pointer"
               >
-                {resumeFile ? resumeFile.name : "Choose PDF / DOCX file"}
+                {resumeFile ? resumeFile.name : "Choose PDF / DOCX / TXT file"}
               </label>
 
               <button

@@ -1,5 +1,6 @@
 from datetime import datetime, timezone
 from typing import List, Optional
+from urllib.parse import quote
 import httpx
 
 from app.ingestion.adapters.base import JobSourceAdapter, RawJobPosting, fetch_json_with_retry
@@ -16,7 +17,7 @@ class LeverAdapter(JobSourceAdapter):
     ) -> List[RawJobPosting]:
         if not board_token:
             return []
-        url = f"https://api.lever.co/v0/postings/{board_token}?mode=json"
+        url = f"https://api.lever.co/v0/postings/{quote(board_token, safe='')}?mode=json"
         data = await fetch_json_with_retry(client, url)
         if not data or not isinstance(data, list):
             return []

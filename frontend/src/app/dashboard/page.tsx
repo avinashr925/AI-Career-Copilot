@@ -74,6 +74,11 @@ export default function DashboardPage() {
   const offerCount = applications.filter((a: any) => a.status === "offer").length;
   const wishlistCount = applications.filter((a: any) => a.status === "wishlist").length;
 
+  const primaryName = primaryResume?.fileMeta?.originalName || primaryResume?.fileName;
+  const matchedSkills: string[] = skillGap?.matchedSkills || [];
+  const missingSkills: string[] = skillGap?.missingSkills || [];
+  const userSkills: string[] = onboarding?.skills || [];
+
   // Personalized Greeting
   const firstName = user?.name ? user.name.split(" ")[0] : "Candidate";
   const hour = new Date().getHours();
@@ -153,21 +158,33 @@ export default function DashboardPage() {
             </div>
           </div>
           <div>
-            <p className="text-base font-bold text-slate-900 dark:text-white truncate">
-              {primaryResume?.fileName || (primaryResume ? "Primary Active" : "No Resume")}
-            </p>
-            <p className="text-[11px] text-slate-500 dark:text-gray-400 mt-0.5 flex items-center gap-1">
-              {primaryResume ? (
-                <>
-                  <CheckCircle2 className="w-3 h-3 text-emerald-500" />
-                  <span>Vector Indexed (BGE-small)</span>
-                </>
-              ) : (
-                <Link href="/resumes" className="text-indigo-600 dark:text-indigo-400 hover:underline">
-                  + Upload PDF or DOCX
-                </Link>
-              )}
-            </p>
+            {resumeLoading ? (
+              <div className="h-6 w-32 rounded bg-slate-200 dark:bg-gray-800 animate-pulse" />
+            ) : (
+              <>
+                <p className="text-base font-bold text-slate-900 dark:text-white truncate">
+                  {primaryName || "No Resume Uploaded"}
+                </p>
+                <p className="text-[11px] text-slate-500 dark:text-gray-400 mt-0.5 flex items-center gap-1">
+                  {primaryResume ? (
+                    primaryResume.status === "ocr_required" ? (
+                      <Link href="/resumes" className="text-amber-600 dark:text-amber-400 hover:underline">
+                        Scanned PDF (OCR required)
+                      </Link>
+                    ) : (
+                      <>
+                        <CheckCircle2 className="w-3 h-3 text-emerald-500" />
+                        <span>Status: {primaryResume.status || "parsed"}</span>
+                      </>
+                    )
+                  ) : (
+                    <Link href="/resumes" className="text-indigo-600 dark:text-indigo-400 hover:underline">
+                      + Upload PDF, DOCX, or TXT
+                    </Link>
+                  )}
+                </p>
+              </>
+            )}
           </div>
         </div>
 
@@ -180,11 +197,15 @@ export default function DashboardPage() {
             </div>
           </div>
           <div>
-            <span className="text-2xl font-bold text-slate-900 dark:text-white">
-              {recsData?.data?.total || recommendations.length}
-            </span>
+            {recsLoading ? (
+              <div className="h-7 w-16 rounded bg-slate-200 dark:bg-gray-800 animate-pulse" />
+            ) : (
+              <span className="text-2xl font-bold text-slate-900 dark:text-white">
+                {recsData?.data?.total ?? recommendations.length}
+              </span>
+            )}
             <p className="text-[11px] text-slate-500 dark:text-gray-400 mt-0.5">
-              Ranked with 5-signal hybrid formula
+              Ranked by semantic &amp; skill overlap
             </p>
           </div>
         </div>
@@ -199,7 +220,11 @@ export default function DashboardPage() {
           </div>
           <div>
             <div className="flex items-baseline gap-2">
-              <span className="text-2xl font-bold text-slate-900 dark:text-white">{applications.length}</span>
+              {appsLoading ? (
+                <div className="h-7 w-12 rounded bg-slate-200 dark:bg-gray-800 animate-pulse" />
+              ) : (
+                <span className="text-2xl font-bold text-slate-900 dark:text-white">{applications.length}</span>
+              )}
               <span className="text-xs text-slate-500 dark:text-gray-400">tracked</span>
             </div>
             <p className="text-[11px] text-slate-500 dark:text-gray-400 mt-0.5">
@@ -231,14 +256,29 @@ export default function DashboardPage() {
             </Link>
           </div>
 
-          {recommendations.length > 0 ? (
+          {recsLoading ? (
+            <div className="space-y-3">
+              {[0, 1, 2].map((i) => (
+                <div key={i} className="h-32 rounded-2xl glass-card animate-pulse bg-slate-100/50 dark:bg-gray-900/40" />
+              ))}
+            </div>
+          ) : recommendations.length > 0 ? (
             <div className="space-y-3">
               {recommendations.slice(0, 3).map((rec: any) => {
                 const job = rec.job || rec;
-                const score = rec.match_score || 88;
+                const rawScore = rec.match_score ?? rec.score;
+                const scoreText =
+                  typeof rawScore === "number"
+                    ? `${rawScore <= 1 ? Math.round(rawScore * 100) : Math.round(rawScore)}% Match`
+                    : "Matched";
+                const reqSkills: string[] = Array.isArray(job.required_skills)
+                  ? job.required_skills
+                  : Array.isArray(job.skills)
+                    ? job.skills
+                    : [];
                 return (
                   <div
-                    key={job._id || job.id}
+                    key={job.job_id || job._id || job.id}
                     className="p-5 rounded-2xl glass-card hover:border-slate-300 dark:hover:border-gray-700 transition-all space-y-3"
                   >
                     <div className="flex items-start justify-between gap-3">
@@ -246,31 +286,35 @@ export default function DashboardPage() {
                         <div className="flex items-center gap-2">
                           <span className="text-xs font-bold text-slate-700 dark:text-gray-300">{job.company}</span>
                           <span className="text-slate-300 dark:text-gray-600">•</span>
-                          <span className="text-xs text-slate-500 dark:text-gray-400">{job.location}</span>
+                          <span className="text-xs text-slate-500 dark:text-gray-400">{job.location || "Location unspecified"}</span>
                         </div>
                         <h3 className="text-base font-bold text-slate-900 dark:text-white mt-0.5">
                           {job.title}
                         </h3>
                       </div>
                       <div className="px-2.5 py-1 rounded-full bg-emerald-50 dark:bg-emerald-950/60 border border-emerald-200 dark:border-emerald-800 text-emerald-700 dark:text-emerald-300 text-xs font-bold shrink-0">
-                        {score}% Match
+                        {scoreText}
                       </div>
                     </div>
 
-                    <div className="flex flex-wrap gap-1.5">
-                      {(job.required_skills || ["Go", "Kubernetes", "PostgreSQL", "Redis"]).slice(0, 4).map((sk: string) => (
-                        <span
-                          key={sk}
-                          className="px-2 py-0.5 rounded-md bg-slate-100 dark:bg-gray-800 text-[11px] text-slate-600 dark:text-gray-300 border border-slate-200 dark:border-gray-700"
-                        >
-                          {sk}
-                        </span>
-                      ))}
-                    </div>
+                    {reqSkills.length > 0 && (
+                      <div className="flex flex-wrap gap-1.5">
+                        {reqSkills.slice(0, 4).map((sk: string) => (
+                          <span
+                            key={sk}
+                            className="px-2 py-0.5 rounded-md bg-slate-100 dark:bg-gray-800 text-[11px] text-slate-600 dark:text-gray-300 border border-slate-200 dark:border-gray-700"
+                          >
+                            {sk}
+                          </span>
+                        ))}
+                      </div>
+                    )}
 
                     <div className="flex items-center justify-between pt-2 border-t border-slate-100 dark:border-gray-800/80 text-xs">
                       <span className="text-slate-500 dark:text-gray-400">
-                        {job.salary ? `${job.salary.currency} ${job.salary.min_amount} - ${job.salary.max_amount}` : "Competitive Compensation"}
+                        {job.salary?.min_amount
+                          ? `${job.salary.currency || "USD"} ${job.salary.min_amount}${job.salary.max_amount ? ` - ${job.salary.max_amount}` : "+"}`
+                          : job.employment_type || "View listing details"}
                       </span>
                       <Link
                         href="/jobs"
@@ -313,7 +357,7 @@ export default function DashboardPage() {
                   Target Skill Gap Snapshot
                 </h3>
                 <p className="text-[11px] text-slate-500 dark:text-gray-400 mt-0.5">
-                  Target: {user?.onboarding?.targetRole || "Backend Engineer"}
+                  Target: {skillGap?.targetRole || onboarding?.targetRole || "Set target role in Profile"}
                 </p>
               </div>
               <Link
@@ -328,16 +372,22 @@ export default function DashboardPage() {
               <div className="p-2.5 rounded-xl bg-emerald-50/60 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800/60 space-y-1">
                 <div className="flex items-center justify-between text-emerald-800 dark:text-emerald-300 font-semibold">
                   <span className="flex items-center gap-1">
-                    <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" /> Core Strengths
+                    <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" /> Verified Strengths
                   </span>
-                  <span>Verified</span>
+                  <span>{(matchedSkills.length ? matchedSkills : userSkills).length} detected</span>
                 </div>
                 <div className="flex flex-wrap gap-1 pt-1">
-                  {(user?.onboarding?.skills || ["Python", "Node.js", "TypeScript", "PostgreSQL"]).slice(0, 4).map((s: string) => (
-                    <span key={s} className="px-2 py-0.5 rounded bg-white dark:bg-gray-800 text-[10px] text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800/50">
-                      {s}
+                  {(matchedSkills.length ? matchedSkills : userSkills).length > 0 ? (
+                    (matchedSkills.length ? matchedSkills : userSkills).slice(0, 6).map((s: string) => (
+                      <span key={s} className="px-2 py-0.5 rounded bg-white dark:bg-gray-800 text-[10px] text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800/50">
+                        {s}
+                      </span>
+                    ))
+                  ) : (
+                    <span className="text-[11px] text-slate-500 dark:text-gray-400">
+                      Add your verified skills in Profile or upload a resume.
                     </span>
-                  ))}
+                  )}
                 </div>
               </div>
 
@@ -346,14 +396,20 @@ export default function DashboardPage() {
                   <span className="flex items-center gap-1">
                     <AlertCircle className="w-3.5 h-3.5 text-rose-600 dark:text-rose-400" /> High-Priority Gaps
                   </span>
-                  <span>Action Needed</span>
+                  <span>{missingSkills.length} missing</span>
                 </div>
                 <div className="flex flex-wrap gap-1 pt-1">
-                  {["Kubernetes", "Apache Kafka", "System Design HLD"].map((s) => (
-                    <span key={s} className="px-2 py-0.5 rounded bg-white dark:bg-gray-800 text-[10px] text-rose-700 dark:text-rose-300 border border-rose-200 dark:border-rose-800/50">
-                      + {s}
+                  {missingSkills.length > 0 ? (
+                    missingSkills.slice(0, 5).map((s: string) => (
+                      <span key={s} className="px-2 py-0.5 rounded bg-white dark:bg-gray-800 text-[10px] text-rose-700 dark:text-rose-300 border border-rose-200 dark:border-rose-800/50">
+                        + {s}
+                      </span>
+                    ))
+                  ) : (
+                    <span className="text-[11px] text-slate-500 dark:text-gray-400">
+                      {skillGap ? "No critical missing skills detected for your target role." : "Open Skill Gaps to compute your role matrix."}
                     </span>
-                  ))}
+                  )}
                 </div>
               </div>
             </div>

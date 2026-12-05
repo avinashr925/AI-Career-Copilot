@@ -14,8 +14,8 @@ const DEFAULT_QUOTA: QuotaConfig = {
 };
 
 /**
- * Enforces per-user LLM quotas:
- * - requests per minute (sliding/fixed window via Redis)
+ * Enforces per-user LLM quotas atomically:
+ * - requests per minute (atomic INCR before allowing request)
  * - tokens per day (tracked and reset daily)
  */
 export function llmQuotaMiddleware(customQuota?: Partial<QuotaConfig>) {
@@ -35,20 +35,22 @@ export function llmQuotaMiddleware(customQuota?: Partial<QuotaConfig>) {
       const redis = redisService.getClient();
       const now = new Date();
       const currentMinute = Math.floor(now.getTime() / 60000);
-      const todayDate = now.toISOString().split("T")[0]; // YYYY-MM-DD
+      const todayDate = now.toISOString().split("T")[0];
 
       const reqKey = `llm_quota:req:${userId}:${currentMinute}`;
       const tokenKey = `llm_quota:tokens:${userId}:${todayDate}`;
 
-      const [currentReqs, currentTokens] = await Promise.all([
-        redis.get(reqKey),
+      const [reqCount, currentTokens] = await Promise.all([
+        redis.incr(reqKey),
         redis.get(tokenKey),
       ]);
+      if (reqCount === 1) {
+        await redis.expire(reqKey, 65);
+      }
 
-      const reqCount = currentReqs ? parseInt(currentReqs, 10) : 0;
       const tokenCount = currentTokens ? parseInt(currentTokens, 10) : 0;
 
-      if (reqCount >= quota.requestsPerMinute) {
+      if (reqCount > quota.requestsPerMinute) {
         res.setHeader("Retry-After", "60");
         return res.status(429).json({
           success: false,
@@ -69,17 +71,10 @@ export function llmQuotaMiddleware(customQuota?: Partial<QuotaConfig>) {
         });
       }
 
-      // Increment request counter with 65-second TTL
-      const pipeline = redis.pipeline();
-      pipeline.incr(reqKey);
-      pipeline.expire(reqKey, 65);
-      await pipeline.exec();
-
-      // Attach quota info to response locals for controllers to update token usage after completion
       res.locals.llmQuota = {
         tokenKey,
         userId,
-        currentReqCount: reqCount + 1,
+        currentReqCount: reqCount,
         currentTokenCount: tokenCount,
         maxTokens: quota.tokensPerDay,
         maxReqs: quota.requestsPerMinute,
@@ -93,9 +88,6 @@ export function llmQuotaMiddleware(customQuota?: Partial<QuotaConfig>) {
   };
 }
 
-/**
- * Record token consumption for a user on a given day.
- */
 export async function recordTokenUsage(userId: string, tokensUsed: number): Promise<void> {
   if (tokensUsed <= 0) return;
   try {
@@ -105,16 +97,13 @@ export async function recordTokenUsage(userId: string, tokensUsed: number): Prom
 
     const pipeline = redis.pipeline();
     pipeline.incrby(tokenKey, tokensUsed);
-    pipeline.expire(tokenKey, 86400 * 2); // 48h TTL
+    pipeline.expire(tokenKey, 86400 * 2);
     await pipeline.exec();
   } catch (err) {
     logger.error({ msg: "Failed to record token usage in Redis", err });
   }
 }
 
-/**
- * Get current usage stats for a user.
- */
 export async function getUserQuotaUsage(userId: string): Promise<{
   requestsThisMinute: number;
   maxRequestsPerMinute: number;

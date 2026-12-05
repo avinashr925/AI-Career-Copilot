@@ -92,3 +92,26 @@ async def test_rag_llm_generation_and_claim_judge(monkeypatch):
     res = await rag_service.query_rag(RagQueryRequest(question="What is my backend experience?", candidate_id="cand_rag_p4"))
     assert "[1]" in res.answer
     assert res.groundedness_score == 1.0
+
+
+@pytest.mark.asyncio
+async def test_rag_filter_section_restricts_citations(monkeypatch):
+    monkeypatch.setattr(llm_client, "is_configured", lambda: False)
+    await rag_service.index_candidate_document(
+        candidate_id="cand_sec_p4",
+        document_id="doc_sec_p4",
+        text=(
+            "Technical Skills\nKubernetes, Terraform, Go.\n\n"
+            "Work Experience\nSenior SRE at CloudScale building Kubernetes clusters."
+        ),
+        source_name="SecResume.pdf",
+    )
+    res = await rag_service.query_rag(
+        RagQueryRequest(
+            question="Kubernetes",
+            candidate_id="cand_sec_p4",
+            filter_section="experience",
+        )
+    )
+    assert res.citations
+    assert all("experience" in (c.section or "").lower() for c in res.citations)

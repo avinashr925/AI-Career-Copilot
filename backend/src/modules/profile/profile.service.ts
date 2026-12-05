@@ -3,6 +3,7 @@ import { User, IUser } from "@modules/auth/models/User.model";
 import { NotFoundError, BadRequestError } from "@utils/AppError";
 import { storageService } from "./storage/storage.factory";
 import { matchesDeclaredType } from "./upload/fileSignature";
+import { resumeService } from "@modules/resume/resume.service";
 import { RoleStepInput, CompaniesStepInput, PreferencesStepInput } from "./profile.validation";
 
 const TOTAL_STEPS = 4;
@@ -31,6 +32,7 @@ export const profileService = {
     if (input.name) user.name = input.name;
     if (input.college !== undefined) user.onboarding.college = input.college;
     if (input.degree !== undefined) user.onboarding.degree = input.degree;
+    if (input.branch !== undefined) user.onboarding.branch = input.branch;
     if (input.graduationYear !== undefined) user.onboarding.graduationYear = input.graduationYear;
     if (input.currentSemester !== undefined) user.onboarding.currentSemester = input.currentSemester;
     if (input.cgpa !== undefined) user.onboarding.cgpa = input.cgpa;
@@ -38,6 +40,9 @@ export const profileService = {
     if (input.programmingLanguages !== undefined) user.onboarding.programmingLanguages = input.programmingLanguages;
     if (input.interests !== undefined) user.onboarding.interests = input.interests;
     if (input.preferredRoles !== undefined) user.onboarding.preferredRoles = input.preferredRoles;
+    if (input.preferredLocations !== undefined) user.onboarding.preferredLocations = input.preferredLocations;
+    if (input.workModePreference !== undefined) user.onboarding.workModePreference = input.workModePreference;
+    if (input.jobTypePreference !== undefined) user.onboarding.jobTypePreference = input.jobTypePreference;
     if (input.leetcodeUsername !== undefined) user.onboarding.leetcodeUsername = input.leetcodeUsername;
     if (input.codeforcesUsername !== undefined) user.onboarding.codeforcesUsername = input.codeforcesUsername;
     if (input.hackerrankUsername !== undefined) user.onboarding.hackerrankUsername = input.hackerrankUsername;
@@ -48,6 +53,7 @@ export const profileService = {
     if (input.portfolioUrl !== undefined) user.onboarding.portfolioUrl = input.portfolioUrl;
     if (input.targetRole !== undefined) user.onboarding.targetRole = input.targetRole;
     if (input.experienceLevel !== undefined) user.onboarding.experienceLevel = input.experienceLevel;
+    if (input.careerGoals !== undefined) user.onboarding.careerGoals = input.careerGoals;
     if (input.targetCompanies !== undefined) user.onboarding.targetCompanies = input.targetCompanies;
     await user.save();
     return user;
@@ -56,7 +62,7 @@ export const profileService = {
   async uploadResume(
     userId: string,
     file: { buffer: Buffer; originalname: string; mimetype: string }
-  ): Promise<IUser> {
+  ): Promise<{ user: IUser; extractedProfile?: any }> {
     if (!matchesDeclaredType(file.buffer, file.mimetype)) {
       throw new BadRequestError(
         "File content does not match its declared type (possible corrupt or disguised file)",
@@ -64,35 +70,33 @@ export const profileService = {
       );
     }
 
+    const previousUser = await loadUser(userId);
+    const previousKey = previousUser.onboarding.resumeFile?.key;
+
+    // Unified flow: create primary Resume doc + parse + queue RAG index + sync User.onboarding.resumeFile
+    const resumeDoc = await resumeService.uploadResume(userId, file);
+
+    if (previousKey && previousKey !== resumeDoc.fileMeta.key) {
+      await storageService.delete(previousKey).catch(() => {});
+    }
+
     const user = await loadUser(userId);
-
-    // Replace any previously uploaded resume so we don't accumulate orphaned files.
-    const previousKey = user.onboarding.resumeFile?.key;
-
-    const stored = await storageService.save({
-      buffer: file.buffer,
-      originalName: file.originalname,
-      mimeType: file.mimetype,
-      ownerId: userId,
-    });
-
-    user.onboarding.resumeFile = {
-      key: stored.key,
-      originalName: stored.originalName,
-      mimeType: stored.mimeType,
-      size: stored.size,
-      uploadedAt: new Date(),
-    };
     advanceStep(user, 1);
     await user.save();
 
-    if (previousKey) {
-      await storageService.delete(previousKey).catch(() => {
-        // Best-effort cleanup — a stray orphaned file is not worth failing the request over.
-      });
-    }
-
-    return user;
+    return {
+      user,
+      extractedProfile: {
+        resumeId: resumeDoc._id.toString(),
+        status: resumeDoc.status,
+        isScanned: resumeDoc.isScanned,
+        warnings: resumeDoc.warnings,
+        contactInfo: resumeDoc.parsedSections.contactInfo,
+        skills: resumeDoc.parsedSections.skills,
+        education: resumeDoc.parsedSections.education,
+        experience: resumeDoc.parsedSections.experience,
+      },
+    };
   },
 
   async getResumeStream(userId: string): Promise<{ stream: Readable; meta: NonNullable<IUser["onboarding"]["resumeFile"]> }> {
@@ -112,6 +116,9 @@ export const profileService = {
     user.onboarding.experienceLevel = input.experienceLevel;
     if (input.careerGoals !== undefined) user.onboarding.careerGoals = input.careerGoals;
     if (input.preferredRoles !== undefined) user.onboarding.preferredRoles = input.preferredRoles;
+    if (input.preferredLocations !== undefined) user.onboarding.preferredLocations = input.preferredLocations;
+    if (input.workModePreference !== undefined) user.onboarding.workModePreference = input.workModePreference;
+    if (input.jobTypePreference !== undefined) user.onboarding.jobTypePreference = input.jobTypePreference;
     if (input.shortTermGoal !== undefined) user.onboarding.shortTermGoal = input.shortTermGoal;
     if (input.longTermGoal !== undefined) user.onboarding.longTermGoal = input.longTermGoal;
     advanceStep(user, 2);
@@ -130,6 +137,7 @@ export const profileService = {
     if (input.hackerrankUsername !== undefined) user.onboarding.hackerrankUsername = input.hackerrankUsername;
     if (input.college !== undefined) user.onboarding.college = input.college;
     if (input.degree !== undefined) user.onboarding.degree = input.degree;
+    if (input.branch !== undefined) user.onboarding.branch = input.branch;
     if (input.graduationYear !== undefined) user.onboarding.graduationYear = input.graduationYear;
     if (input.currentSemester !== undefined) user.onboarding.currentSemester = input.currentSemester;
     if (input.cgpa !== undefined) user.onboarding.cgpa = input.cgpa;
@@ -144,6 +152,9 @@ export const profileService = {
     if (input.skills !== undefined) user.onboarding.skills = input.skills;
     if (input.programmingLanguages !== undefined) user.onboarding.programmingLanguages = input.programmingLanguages;
     if (input.interests !== undefined) user.onboarding.interests = input.interests;
+    if (input.preferredLocations !== undefined) user.onboarding.preferredLocations = input.preferredLocations;
+    if (input.workModePreference !== undefined) user.onboarding.workModePreference = input.workModePreference;
+    if (input.jobTypePreference !== undefined) user.onboarding.jobTypePreference = input.jobTypePreference;
     advanceStep(user, 4);
     await user.save();
     return user;
@@ -156,14 +167,12 @@ export const profileService = {
 
     await storageService.delete(key);
     user.onboarding.resumeFile = undefined;
-    if (user.onboarding.currentStep >= 1) {
+    // Only regress onboarding if the user hasn't completed onboarding yet
+    if (!user.onboarding.completed && user.onboarding.currentStep >= 1) {
       user.onboarding.currentStep = 0;
-      user.onboarding.completed = false;
     }
     await user.save();
   },
 };
 
-// Re-exported for tests/other modules that need the step count without
-// duplicating the magic number.
 export { TOTAL_STEPS };

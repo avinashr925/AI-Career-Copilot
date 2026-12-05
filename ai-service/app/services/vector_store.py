@@ -143,7 +143,12 @@ class PgVectorStoreService:
                             "title": job.title,
                             "location": job.location,
                             "workplace_type": job.workplace_type,
+                            "employment_type": "internship" if job.is_internship else job.employment_type,
                             "seniority": job.experience_level,
+                            "salary_min": int(job.salary.min_amount) if job.salary and job.salary.min_amount is not None else None,
+                            "salary_max": int(job.salary.max_amount) if job.salary and job.salary.max_amount is not None else None,
+                            "salary_currency": job.salary.currency if job.salary else None,
+                            "apply_url": job.application_url,
                             "description_text": job.description,
                             "last_seen_at": datetime.now(timezone.utc),
                             "status": "active",
@@ -214,12 +219,23 @@ class PgVectorStoreService:
             if filters.get("experience_level"):
                 stmt = stmt.where(Job.seniority == filters["experience_level"].lower())
 
-            stmt = stmt.order_by(distance_expr.asc()).limit(top_k)
+            if filters.get("location"):
+                stmt = stmt.where(Job.location.ilike(f"%{filters['location']}%"))
+
+            if filters.get("salary_min") is not None:
+                stmt = stmt.where((Job.salary_max >= filters["salary_min"]) | (Job.salary_max.is_(None)))
+
+            # Fetch 3x chunk rows and deduplicate by job_id keeping highest similarity chunk
+            stmt = stmt.order_by(distance_expr.asc()).limit(top_k * 3)
             rows = (await session.execute(stmt)).all()
-            return [
-                (_job_orm_to_model(job, company_name=company_name), float(similarity))
-                for job, company_name, similarity in rows
-            ]
+            seen: Dict[str, Tuple[JobModel, float]] = {}
+            for job, company_name, similarity in rows:
+                jm = _job_orm_to_model(job, company_name=company_name)
+                sim_val = float(similarity)
+                if jm.job_id not in seen or sim_val > seen[jm.job_id][1]:
+                    seen[jm.job_id] = (jm, sim_val)
+            deduped = sorted(seen.values(), key=lambda x: x[1], reverse=True)
+            return deduped[:top_k]
         finally:
             if owns_session:
                 await session.close()
@@ -263,10 +279,12 @@ class PgVectorStoreService:
                 dense_stmt = dense_stmt.where(Job.seniority == filters["experience_level"].lower())
             if filters.get("salary_min") is not None:
                 dense_stmt = dense_stmt.where((Job.salary_max >= filters["salary_min"]) | (Job.salary_max.is_(None)))
-            dense_stmt = dense_stmt.order_by(dense_dist.asc()).limit(top_k)
+            if filters.get("location"):
+                dense_stmt = dense_stmt.where(Job.location.ilike(f"%{filters['location']}%"))
+            dense_stmt = dense_stmt.order_by(dense_dist.asc()).limit(top_k * 3)
             dense_rows = (await session.execute(dense_stmt)).all()
 
-            # 2. Full-text ts_rank_cd branch
+            # 2. Full-text ts_rank_cd branch (with matching metadata filters)
             ts_q = func.plainto_tsquery("english", query_text or "")
             ts_rank = func.ts_rank_cd(JobChunk.tsv, ts_q)
             lex_stmt = (
@@ -275,22 +293,42 @@ class PgVectorStoreService:
                 .outerjoin(Company, Company.id == Job.company_id)
                 .where(Job.status == "active", JobChunk.tsv.op("@@")(ts_q))
             )
+            if filters.get("is_internship") is True:
+                lex_stmt = lex_stmt.where(Job.employment_type == "internship")
+            elif filters.get("is_internship") is False:
+                lex_stmt = lex_stmt.where(Job.employment_type != "internship")
             if filters.get("workplace_type"):
                 lex_stmt = lex_stmt.where(Job.workplace_type == filters["workplace_type"].lower())
             if filters.get("experience_level"):
                 lex_stmt = lex_stmt.where(Job.seniority == filters["experience_level"].lower())
-            lex_stmt = lex_stmt.order_by(ts_rank.desc()).limit(top_k)
+            if filters.get("salary_min") is not None:
+                lex_stmt = lex_stmt.where((Job.salary_max >= filters["salary_min"]) | (Job.salary_max.is_(None)))
+            if filters.get("location"):
+                lex_stmt = lex_stmt.where(Job.location.ilike(f"%{filters['location']}%"))
+            lex_stmt = lex_stmt.order_by(ts_rank.desc()).limit(top_k * 3)
             lex_rows = (await session.execute(lex_stmt)).all()
 
-            # 3. Reciprocal Rank Fusion
+            # 3. Reciprocal Rank Fusion (deduplicated per job_id keeping best chunk rank per branch)
             by_id: Dict[str, Tuple[JobModel, float, float]] = {}
-            for rank, (job, comp_name, sim) in enumerate(dense_rows, start=1):
+            dense_rank = 0
+            seen_dense: set[str] = set()
+            for job, comp_name, sim in dense_rows:
                 jm = _job_orm_to_model(job, company_name=comp_name)
-                by_id[jm.job_id] = (jm, 1.0 / (rrf_k + rank), float(sim))
+                if jm.job_id in seen_dense:
+                    continue
+                seen_dense.add(jm.job_id)
+                dense_rank += 1
+                by_id[jm.job_id] = (jm, 1.0 / (rrf_k + dense_rank), float(sim))
 
-            for rank, (job, comp_name, _) in enumerate(lex_rows, start=1):
+            lex_rank_idx = 0
+            seen_lex: set[str] = set()
+            for job, comp_name, _ in lex_rows:
                 jm = _job_orm_to_model(job, company_name=comp_name)
-                rrf_add = 1.0 / (rrf_k + rank)
+                if jm.job_id in seen_lex:
+                    continue
+                seen_lex.add(jm.job_id)
+                lex_rank_idx += 1
+                rrf_add = 1.0 / (rrf_k + lex_rank_idx)
                 if jm.job_id in by_id:
                     existing_jm, existing_rrf, existing_sim = by_id[jm.job_id]
                     by_id[jm.job_id] = (existing_jm, existing_rrf + rrf_add, existing_sim)

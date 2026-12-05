@@ -37,15 +37,22 @@ export default function OnboardingPage() {
   const [careerGoals, setCareerGoals] = useState(user?.onboarding?.careerGoals || "");
   const [preferredRoles, setPreferredRoles] = useState<string[]>(user?.onboarding?.preferredRoles || []);
   const [prefRoleInput, setPrefRoleInput] = useState("");
+  const [preferredLocations, setPreferredLocations] = useState<string[]>(user?.onboarding?.preferredLocations || []);
+  const [prefLocationInput, setPrefLocationInput] = useState("");
+  const [workModePreference, setWorkModePreference] = useState(user?.onboarding?.workModePreference || "any");
+  const [jobTypePreference, setJobTypePreference] = useState(user?.onboarding?.jobTypePreference || "both");
   const [shortTermGoal, setShortTermGoal] = useState(user?.onboarding?.shortTermGoal || "");
   const [longTermGoal, setLongTermGoal] = useState(user?.onboarding?.longTermGoal || "");
 
   // Step 3 Form: Academics & Socials
   const [college, setCollege] = useState(user?.onboarding?.college || "");
   const [degree, setDegree] = useState(user?.onboarding?.degree || "");
+  const [branch, setBranch] = useState(user?.onboarding?.branch || "");
   const [graduationYear, setGraduationYear] = useState(user?.onboarding?.graduationYear || new Date().getFullYear());
   const [currentSemester, setCurrentSemester] = useState(user?.onboarding?.currentSemester || 1);
   const [cgpa, setCgpa] = useState(user?.onboarding?.cgpa || 8.5);
+  const [aiWarnings, setAiWarnings] = useState<string[]>([]);
+  const [aiInferredNote, setAiInferredNote] = useState<string>("");
 
   const [targetCompanies, setTargetCompanies] = useState<string[]>(user?.onboarding?.targetCompanies || []);
   const [companyInput, setCompanyInput] = useState("");
@@ -57,7 +64,9 @@ export default function OnboardingPage() {
   const [hackerrankUsername, setHackerrankUsername] = useState(user?.onboarding?.hackerrankUsername || "");
 
   // Step 4 Form: Skills & Preferences
-  const [learningPreferences, setLearningPreferences] = useState<string[]>(user?.onboarding?.learningPreferences || ["video"]);
+  const [learningPreferences, setLearningPreferences] = useState<string[]>(
+    user?.onboarding?.learningPreferences?.length ? user.onboarding.learningPreferences : ["video"]
+  );
   const [skills, setSkills] = useState<string[]>(user?.onboarding?.skills || []);
   const [skillInput, setSkillInput] = useState("");
   const [programmingLanguages, setProgrammingLanguages] = useState<string[]>(user?.onboarding?.programmingLanguages || []);
@@ -71,24 +80,66 @@ export default function OnboardingPage() {
       return;
     }
     setError("");
+    setAiWarnings([]);
+    setAiInferredNote("");
     setLoading(true);
 
     try {
       const formData = new FormData();
       formData.append("resume", resumeFile);
 
-      const token = localStorage.getItem("accessToken");
-      const res = await fetch("http://localhost:4000/api/v1/profile/onboarding/resume", {
+      const resData = await apiFetch<{
+        success: boolean;
+        data?: {
+          extractedProfile?: {
+            status?: string;
+            isScanned?: boolean;
+            warnings?: string[];
+            contactInfo?: { linkedinUrl?: string; githubUrl?: string; portfolioUrl?: string };
+            skills?: string[];
+            education?: Array<{ degree?: string; institution?: string; graduationYear?: string | number; gpa?: string | number }>;
+            experience?: Array<{ title?: string; company?: string }>;
+          };
+        };
+      }>("/profile/onboarding/resume", {
         method: "POST",
-        headers: {
-          ...(token ? { Authorization: `Bearer ${token}` } : {}),
-        },
         body: formData,
+        timeoutMs: 30000,
       });
 
-      const resData = await res.json();
-      if (!res.ok) {
-        throw new Error(resData?.error?.message || "Resume upload failed");
+      const extracted = resData?.data?.extractedProfile;
+      if (extracted) {
+        if (extracted.warnings?.length) {
+          setAiWarnings(extracted.warnings);
+        }
+        const extractedSkills = Array.isArray(extracted.skills) ? extracted.skills : [];
+        if (extractedSkills.length > 0) {
+          setSkills((prev) => Array.from(new Set([...prev, ...extractedSkills])));
+        }
+        const firstEdu = extracted.education?.[0];
+        if (firstEdu) {
+          if (!college && firstEdu.institution) setCollege(firstEdu.institution);
+          if (!degree && firstEdu.degree) setDegree(firstEdu.degree);
+          if (firstEdu.graduationYear && !Number.isNaN(Number(firstEdu.graduationYear))) {
+            setGraduationYear(Number(firstEdu.graduationYear));
+          }
+        }
+        if (extracted.contactInfo) {
+          if (!linkedinUrl && extracted.contactInfo.linkedinUrl) setLinkedinUrl(extracted.contactInfo.linkedinUrl);
+          if (!portfolioUrl && extracted.contactInfo.portfolioUrl) setPortfolioUrl(extracted.contactInfo.portfolioUrl);
+          if (!githubUsername && extracted.contactInfo.githubUrl) {
+            const match = extracted.contactInfo.githubUrl.match(/github\.com\/([A-Za-z0-9_-]+)/i);
+            if (match?.[1]) setGithubUsername(match[1]);
+          }
+        }
+        if (extracted.experience?.[0]?.title && targetRole === "Backend Engineer") {
+          setTargetRole(extracted.experience[0].title);
+        }
+        if (extractedSkills.length > 0 || firstEdu) {
+          setAiInferredNote(
+            `Pre-filled ${extractedSkills.length} AI-extracted skill${extractedSkills.length === 1 ? "" : "s"}${firstEdu ? " and education details" : ""} from your resume — please verify and edit before saving.`
+          );
+        }
       }
 
       await fetchUser();
@@ -112,6 +163,9 @@ export default function OnboardingPage() {
           experienceLevel,
           careerGoals,
           preferredRoles,
+          preferredLocations,
+          workModePreference,
+          jobTypePreference,
           shortTermGoal,
           longTermGoal,
         }),
@@ -143,6 +197,7 @@ export default function OnboardingPage() {
           hackerrankUsername,
           college,
           degree,
+          branch,
           graduationYear: Number(graduationYear),
           currentSemester: Number(currentSemester),
           cgpa: Number(cgpa),
@@ -183,18 +238,18 @@ export default function OnboardingPage() {
   };
 
   return (
-    <div className="w-full max-w-2xl p-8 rounded-2xl glass-card border border-gray-800 space-y-6">
+    <div className="w-full max-w-2xl p-8 rounded-2xl bg-white dark:bg-surface-card border border-slate-200 dark:border-gray-800 shadow-xl space-y-6 my-8">
       <div className="text-center space-y-2">
-        <h2 className="text-2xl font-bold text-white flex items-center justify-center gap-2">
+        <h2 className="text-2xl font-bold text-slate-900 dark:text-white flex items-center justify-center gap-2">
           Setup Your Career Profile
-          <Sparkles className="w-5 h-5 text-indigo-400" />
+          <Sparkles className="w-5 h-5 text-indigo-500" />
         </h2>
-        <p className="text-xs text-gray-400">
-          Step {step + 1} of 4: Populate your metrics to calibrate AI models
+        <p className="text-xs text-slate-500 dark:text-gray-400">
+          Step {step + 1} of 4: Configure your verified profile and career targets
         </p>
 
         {/* Progress Bar */}
-        <div className="w-full h-1.5 bg-gray-900 rounded-full overflow-hidden mt-4">
+        <div className="w-full h-1.5 bg-slate-200 dark:bg-gray-900 rounded-full overflow-hidden mt-4">
           <div
             className="h-full bg-gradient-to-r from-indigo-500 to-purple-600 transition-all duration-300"
             style={{ width: `${((step + 1) / 4) * 100}%` }}
@@ -203,34 +258,48 @@ export default function OnboardingPage() {
       </div>
 
       {error && (
-        <div className="p-4 rounded-xl bg-red-500/10 border border-red-500/20 text-red-400 text-xs flex items-center gap-2.5">
-          <AlertCircle className="w-4 h-4 text-red-400 shrink-0" />
+        <div className="p-4 rounded-xl bg-rose-50 dark:bg-red-500/10 border border-rose-200 dark:border-red-500/20 text-rose-700 dark:text-red-400 text-xs flex items-center gap-2.5">
+          <AlertCircle className="w-4 h-4 shrink-0" />
           <span>{error}</span>
+        </div>
+      )}
+
+      {aiInferredNote && (
+        <div className="p-3.5 rounded-xl bg-indigo-50 dark:bg-indigo-950/40 border border-indigo-200 dark:border-indigo-500/30 text-indigo-800 dark:text-indigo-300 text-xs">
+          <strong>AI-extracted suggestion:</strong> {aiInferredNote}
+        </div>
+      )}
+
+      {aiWarnings.length > 0 && (
+        <div className="p-3.5 rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-500/30 text-amber-800 dark:text-amber-300 text-xs space-y-1">
+          {aiWarnings.map((w, idx) => (
+            <p key={idx}>{w}</p>
+          ))}
         </div>
       )}
 
       {/* Step 1: Resume Upload */}
       {step === 0 && (
         <div className="space-y-6">
-          <div className="p-8 rounded-2xl border-2 border-dashed border-gray-800 hover:border-indigo-500/50 transition-all text-center space-y-4">
-            <div className="w-12 h-12 rounded-2xl bg-indigo-600/20 border border-indigo-500/30 flex items-center justify-center mx-auto text-indigo-400">
+          <div className="p-8 rounded-2xl border-2 border-dashed border-slate-300 dark:border-gray-800 hover:border-indigo-500/50 transition-all text-center space-y-4">
+            <div className="w-12 h-12 rounded-2xl bg-indigo-100 dark:bg-indigo-600/20 border border-indigo-200 dark:border-indigo-500/30 flex items-center justify-center mx-auto text-indigo-600 dark:text-indigo-400">
               <UploadCloud className="w-6 h-6" />
             </div>
             <div>
-              <h3 className="text-sm font-semibold text-white">Upload primary resume</h3>
-              <p className="text-[11px] text-gray-500 mt-1">PDF or DOCX up to 5MB. Fully parsed for ATS matching.</p>
+              <h3 className="text-sm font-semibold text-slate-900 dark:text-white">Upload primary resume</h3>
+              <p className="text-[11px] text-slate-500 dark:text-gray-400 mt-1">PDF, DOCX, or TXT up to 5MB. Used to prepopulate editable profile fields.</p>
             </div>
             <div className="max-w-xs mx-auto">
               <input
                 type="file"
-                accept=".pdf,.docx"
+                accept=".pdf,.docx,.txt"
                 id="onboardingResumeInput"
                 className="hidden"
                 onChange={(e) => setResumeFile(e.target.files?.[0] || null)}
               />
               <label
                 htmlFor="onboardingResumeInput"
-                className="block w-full py-2 px-4 rounded-xl bg-gray-800 hover:bg-gray-700 text-xs font-semibold text-gray-200 cursor-pointer border border-gray-700 transition-colors"
+                className="block w-full py-2 px-4 rounded-xl bg-slate-100 dark:bg-gray-800 hover:bg-slate-200 dark:hover:bg-gray-700 text-xs font-semibold text-slate-700 dark:text-gray-200 cursor-pointer border border-slate-300 dark:border-gray-700 transition-colors"
               >
                 {resumeFile ? resumeFile.name : "Select Resume File"}
               </label>
@@ -238,12 +307,13 @@ export default function OnboardingPage() {
           </div>
 
           <button
+            type="button"
             onClick={handleResumeUpload}
             disabled={loading || !resumeFile}
             className="w-full py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-xs font-bold text-white transition-all flex items-center justify-center gap-1.5"
           >
             {loading && <Loader2 className="w-4 h-4 animate-spin" />}
-            <span>Upload & Parse Resume</span>
+            <span>Upload &amp; Parse Resume</span>
             <ChevronRight className="w-4 h-4" />
           </button>
         </div>
@@ -258,20 +328,22 @@ export default function OnboardingPage() {
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div className="space-y-1.5">
-              <label className="text-xs font-semibold text-gray-400">Target Role Title</label>
+              <label htmlFor="ob-target-role" className="text-xs font-semibold text-slate-700 dark:text-gray-300">Target Role Title</label>
               <input
+                id="ob-target-role"
                 type="text"
-                className="w-full bg-gray-900 border border-surface-border rounded-xl px-4 py-2.5 text-xs text-white focus:outline-none focus:border-indigo-500"
-                placeholder="e.g. Frontend Engineer"
+                className="w-full bg-slate-50 dark:bg-gray-900 border border-slate-200 dark:border-surface-border rounded-xl px-4 py-2.5 text-xs text-slate-900 dark:text-white focus:outline-none focus:border-indigo-500"
+                placeholder="e.g. Backend Engineer"
                 value={targetRole}
                 onChange={(e) => setTargetRole(e.target.value)}
               />
             </div>
 
             <div className="space-y-1.5">
-              <label className="text-xs font-semibold text-gray-400">Experience Level</label>
+              <label htmlFor="ob-exp-level" className="text-xs font-semibold text-slate-700 dark:text-gray-300">Experience Level</label>
               <select
-                className="w-full bg-gray-900 border border-surface-border rounded-xl px-4 py-2.5 text-xs text-white focus:outline-none focus:border-indigo-500"
+                id="ob-exp-level"
+                className="w-full bg-slate-50 dark:bg-gray-900 border border-slate-200 dark:border-surface-border rounded-xl px-4 py-2.5 text-xs text-slate-900 dark:text-white focus:outline-none focus:border-indigo-500"
                 value={experienceLevel}
                 onChange={(e) => setExperienceLevel(e.target.value)}
               >
@@ -280,14 +352,72 @@ export default function OnboardingPage() {
                 <option value="professional">Professional</option>
               </select>
             </div>
+
+            <div className="space-y-1.5">
+              <label htmlFor="ob-work-mode" className="text-xs font-semibold text-slate-700 dark:text-gray-300">Work Mode Preference</label>
+              <select
+                id="ob-work-mode"
+                className="w-full bg-slate-50 dark:bg-gray-900 border border-slate-200 dark:border-surface-border rounded-xl px-4 py-2.5 text-xs text-slate-900 dark:text-white focus:outline-none focus:border-indigo-500"
+                value={workModePreference}
+                onChange={(e) => setWorkModePreference(e.target.value)}
+              >
+                <option value="any">Any</option>
+                <option value="remote">Remote</option>
+                <option value="hybrid">Hybrid</option>
+                <option value="onsite">On-site</option>
+              </select>
+            </div>
+
+            <div className="space-y-1.5">
+              <label htmlFor="ob-job-type" className="text-xs font-semibold text-slate-700 dark:text-gray-300">Opportunity Type</label>
+              <select
+                id="ob-job-type"
+                className="w-full bg-slate-50 dark:bg-gray-900 border border-slate-200 dark:border-surface-border rounded-xl px-4 py-2.5 text-xs text-slate-900 dark:text-white focus:outline-none focus:border-indigo-500"
+                value={jobTypePreference}
+                onChange={(e) => setJobTypePreference(e.target.value)}
+              >
+                <option value="both">Internships &amp; Full-time</option>
+                <option value="internship">Internship</option>
+                <option value="full-time">Full-time</option>
+              </select>
+            </div>
           </div>
 
           <div className="space-y-1.5">
-            <label className="text-xs font-semibold text-gray-400">Preferred Alternative Roles (Press enter to add)</label>
+            <label htmlFor="ob-pref-locations" className="text-xs font-semibold text-slate-700 dark:text-gray-300">Preferred Locations (Press enter to add)</label>
+            <input
+              id="ob-pref-locations"
+              type="text"
+              className="w-full bg-slate-50 dark:bg-gray-900 border border-slate-200 dark:border-surface-border rounded-xl px-4 py-2 text-xs text-slate-900 dark:text-white focus:outline-none focus:border-indigo-500"
+              placeholder="e.g. Bengaluru, Remote, San Francisco"
+              value={prefLocationInput}
+              onChange={(e) => setPrefLocationInput(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") {
+                  e.preventDefault();
+                  if (prefLocationInput.trim() && !preferredLocations.includes(prefLocationInput.trim())) {
+                    setPreferredLocations([...preferredLocations, prefLocationInput.trim()]);
+                    setPrefLocationInput("");
+                  }
+                }
+              }}
+            />
+            <div className="flex flex-wrap gap-1.5 mt-1">
+              {preferredLocations.map((loc) => (
+                <span key={loc} className="px-2 py-0.5 rounded bg-indigo-50 dark:bg-indigo-950 border border-indigo-200 dark:border-indigo-800 text-[10px] text-indigo-700 dark:text-indigo-300 flex items-center gap-1">
+                  {loc}
+                  <button type="button" onClick={() => setPreferredLocations(preferredLocations.filter((item) => item !== loc))}>&times;</button>
+                </span>
+              ))}
+            </div>
+          </div>
+
+          <div className="space-y-1.5">
+            <label className="text-xs font-semibold text-slate-700 dark:text-gray-300">Preferred Alternative Roles (Press enter to add)</label>
             <div className="flex gap-2">
               <input
                 type="text"
-                className="flex-1 bg-gray-900 border border-surface-border rounded-xl px-4 py-2 text-xs text-white focus:outline-none focus:border-indigo-500"
+                className="flex-1 bg-slate-50 dark:bg-gray-900 border border-slate-200 dark:border-surface-border rounded-xl px-4 py-2 text-xs text-slate-900 dark:text-white focus:outline-none focus:border-indigo-500"
                 placeholder="e.g. Full Stack Engineer"
                 value={prefRoleInput}
                 onChange={(e) => setPrefRoleInput(e.target.value)}
@@ -313,10 +443,10 @@ export default function OnboardingPage() {
           </div>
 
           <div className="space-y-1.5">
-            <label className="text-xs font-semibold text-gray-400">Short Term Career Goal (1-2 Years)</label>
+            <label className="text-xs font-semibold text-slate-700 dark:text-gray-300">Short Term Career Goal (1-2 Years)</label>
             <input
               type="text"
-              className="w-full bg-gray-900 border border-surface-border rounded-xl px-4 py-2.5 text-xs text-white focus:outline-none"
+              className="w-full bg-slate-50 dark:bg-gray-900 border border-slate-200 dark:border-surface-border rounded-xl px-4 py-2.5 text-xs text-slate-900 dark:text-white focus:outline-none"
               placeholder="e.g. Secure SDE internship at a fast-growing startup"
               value={shortTermGoal}
               onChange={(e) => setShortTermGoal(e.target.value)}
@@ -324,10 +454,10 @@ export default function OnboardingPage() {
           </div>
 
           <div className="space-y-1.5">
-            <label className="text-xs font-semibold text-gray-400">Long Term Career Goal (5+ Years)</label>
+            <label className="text-xs font-semibold text-slate-700 dark:text-gray-300">Long Term Career Goal (5+ Years)</label>
             <input
               type="text"
-              className="w-full bg-gray-900 border border-surface-border rounded-xl px-4 py-2.5 text-xs text-white focus:outline-none"
+              className="w-full bg-slate-50 dark:bg-gray-900 border border-slate-200 dark:border-surface-border rounded-xl px-4 py-2.5 text-xs text-slate-900 dark:text-white focus:outline-none"
               placeholder="e.g. Staff Engineer or Technical Architect"
               value={longTermGoal}
               onChange={(e) => setLongTermGoal(e.target.value)}
@@ -335,9 +465,9 @@ export default function OnboardingPage() {
           </div>
 
           <div className="space-y-1.5">
-            <label className="text-xs font-semibold text-gray-400">Overall Career Vision</label>
+            <label className="text-xs font-semibold text-slate-700 dark:text-gray-300">Overall Career Vision</label>
             <textarea
-              className="w-full bg-gray-900 border border-surface-border rounded-xl px-4 py-2.5 text-xs text-white focus:outline-none h-20 resize-none"
+              className="w-full bg-slate-50 dark:bg-gray-900 border border-slate-200 dark:border-surface-border rounded-xl px-4 py-2.5 text-xs text-slate-900 dark:text-white focus:outline-none h-20 resize-none"
               placeholder="Describe your career goals..."
               value={careerGoals}
               onChange={(e) => setCareerGoals(e.target.value)}
@@ -373,10 +503,10 @@ export default function OnboardingPage() {
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div className="space-y-1.5">
-              <label className="text-xs font-semibold text-gray-400">University / College</label>
+              <label className="text-xs font-semibold text-slate-700 dark:text-gray-300">University / College</label>
               <input
                 type="text"
-                className="w-full bg-gray-900 border border-surface-border rounded-xl px-4 py-2.5 text-xs text-white focus:outline-none"
+                className="w-full bg-slate-50 dark:bg-gray-900 border border-slate-200 dark:border-surface-border rounded-xl px-4 py-2.5 text-xs text-slate-900 dark:text-white focus:outline-none"
                 placeholder="e.g. Stanford University"
                 value={college}
                 onChange={(e) => setCollege(e.target.value)}
@@ -384,21 +514,34 @@ export default function OnboardingPage() {
             </div>
 
             <div className="space-y-1.5">
-              <label className="text-xs font-semibold text-gray-400">Degree & Specialization</label>
+              <label htmlFor="ob-degree" className="text-xs font-semibold text-slate-700 dark:text-gray-300">Degree</label>
               <input
+                id="ob-degree"
                 type="text"
-                className="w-full bg-gray-900 border border-surface-border rounded-xl px-4 py-2.5 text-xs text-white focus:outline-none"
-                placeholder="e.g. B.S. in Computer Science"
+                className="w-full bg-slate-50 dark:bg-gray-900 border border-slate-200 dark:border-surface-border rounded-xl px-4 py-2.5 text-xs text-slate-900 dark:text-white focus:outline-none"
+                placeholder="e.g. B.Tech / B.S."
                 value={degree}
                 onChange={(e) => setDegree(e.target.value)}
               />
             </div>
 
             <div className="space-y-1.5">
-              <label className="text-xs font-semibold text-gray-400">Graduation Year</label>
+              <label htmlFor="ob-branch" className="text-xs font-semibold text-slate-700 dark:text-gray-300">Branch / Major</label>
+              <input
+                id="ob-branch"
+                type="text"
+                className="w-full bg-slate-50 dark:bg-gray-900 border border-slate-200 dark:border-surface-border rounded-xl px-4 py-2.5 text-xs text-slate-900 dark:text-white focus:outline-none"
+                placeholder="e.g. Computer Science"
+                value={branch}
+                onChange={(e) => setBranch(e.target.value)}
+              />
+            </div>
+
+            <div className="space-y-1.5">
+              <label className="text-xs font-semibold text-slate-700 dark:text-gray-300">Graduation Year</label>
               <input
                 type="number"
-                className="w-full bg-gray-900 border border-surface-border rounded-xl px-4 py-2.5 text-xs text-white focus:outline-none"
+                className="w-full bg-slate-50 dark:bg-gray-900 border border-slate-200 dark:border-surface-border rounded-xl px-4 py-2.5 text-xs text-slate-900 dark:text-white focus:outline-none"
                 value={graduationYear}
                 onChange={(e) => setGraduationYear(Number(e.target.value))}
               />
@@ -406,20 +549,20 @@ export default function OnboardingPage() {
 
             <div className="space-y-1.5">
               <div className="flex justify-between">
-                <label className="text-xs font-semibold text-gray-400">Current Semester</label>
-                <label className="text-xs font-semibold text-gray-400">CGPA / GPA</label>
+                <label className="text-xs font-semibold text-slate-700 dark:text-gray-300">Current Semester</label>
+                <label className="text-xs font-semibold text-slate-700 dark:text-gray-300">CGPA / GPA</label>
               </div>
               <div className="flex gap-2">
                 <input
                   type="number"
-                  className="w-1/2 bg-gray-900 border border-surface-border rounded-xl px-4 py-2.5 text-xs text-white focus:outline-none"
+                  className="w-1/2 bg-slate-50 dark:bg-gray-900 border border-slate-200 dark:border-surface-border rounded-xl px-4 py-2.5 text-xs text-slate-900 dark:text-white focus:outline-none"
                   value={currentSemester}
                   onChange={(e) => setCurrentSemester(Number(e.target.value))}
                 />
                 <input
                   type="number"
                   step="0.01"
-                  className="w-1/2 bg-gray-900 border border-surface-border rounded-xl px-4 py-2.5 text-xs text-white focus:outline-none"
+                  className="w-1/2 bg-slate-50 dark:bg-gray-900 border border-slate-200 dark:border-surface-border rounded-xl px-4 py-2.5 text-xs text-slate-900 dark:text-white focus:outline-none"
                   value={cgpa}
                   onChange={(e) => setCgpa(Number(e.target.value))}
                 />
@@ -657,8 +800,8 @@ export default function OnboardingPage() {
                     }}
                     className={`p-3 rounded-xl border text-left font-medium transition-all flex items-center gap-2 ${
                       selected
-                        ? "bg-indigo-600/10 border-indigo-500 text-indigo-300 shadow-sm"
-                        : "bg-gray-900 border-surface-border text-gray-400 hover:text-white"
+                        ? "bg-indigo-50 dark:bg-indigo-600/10 border-indigo-500 text-indigo-700 dark:text-indigo-300 shadow-sm"
+                        : "bg-slate-50 dark:bg-gray-900 border-slate-200 dark:border-surface-border text-slate-600 dark:text-gray-400 hover:text-slate-900 dark:hover:text-white"
                     }`}
                   >
                     <CheckCircle className={`w-4 h-4 ${selected ? "text-indigo-400 opacity-100" : "opacity-20"}`} />

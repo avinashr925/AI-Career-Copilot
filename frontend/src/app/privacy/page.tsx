@@ -3,19 +3,20 @@
 import { useState } from "react";
 import { useMutation } from "@tanstack/react-query";
 import { useRouter } from "next/navigation";
-import { apiFetch } from "@/lib/api";
+import { apiFetch, setAccessToken } from "@/lib/api";
+import { useStore } from "@/store/useStore";
 import { Shield, Trash2, AlertTriangle, CheckCircle2 } from "lucide-react";
 
 export default function PrivacyPage() {
   const router = useRouter();
+  const { setUser } = useStore();
   const [confirmText, setConfirmText] = useState("");
 
   const deleteMutation = useMutation({
     mutationFn: () => apiFetch("/settings/account", { method: "DELETE" }),
     onSuccess: () => {
-      if (typeof window !== "undefined") {
-        localStorage.removeItem("accessToken");
-      }
+      setAccessToken(null);
+      setUser(null, null);
       router.push("/");
     },
   });

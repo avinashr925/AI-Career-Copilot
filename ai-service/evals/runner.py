@@ -89,7 +89,7 @@ async def _persist_eval_run(report: Dict[str, Any]) -> None:
         print(f"Note: skipped Postgres eval_runs persistence: {exc}", file=sys.stderr)
 
 
-async def run_full_eval_suite(fast: bool = False) -> Dict[str, Any]:
+async def run_full_eval_suite(fast: bool = False, write_report: bool = True) -> Dict[str, Any]:
     jobs = await _load_eval_jobs()
 
     retrieval = await run_retrieval_eval(jobs, max_queries=30 if fast else None)
@@ -109,10 +109,11 @@ async def run_full_eval_suite(fast: bool = False) -> Dict[str, Any]:
         "judge_calibration": calibration,
     }
 
-    if SUITE_REPORT_PATH.exists():
-        PREV_REPORT_PATH.write_text(SUITE_REPORT_PATH.read_text())
-    SUITE_REPORT_PATH.write_text(json.dumps(report, indent=2))
-    await _persist_eval_run(report)
+    if write_report:
+        if SUITE_REPORT_PATH.exists():
+            PREV_REPORT_PATH.write_text(SUITE_REPORT_PATH.read_text())
+        SUITE_REPORT_PATH.write_text(json.dumps(report, indent=2))
+        await _persist_eval_run(report)
     return report
 
 

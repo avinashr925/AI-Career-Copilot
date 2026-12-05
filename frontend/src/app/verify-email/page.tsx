@@ -45,13 +45,13 @@ function VerifyEmailForm() {
   }, [token, router]);
 
   return (
-    <div className="w-full max-w-md p-8 rounded-2xl glass-card border border-gray-800 space-y-6 text-center">
+    <div className="w-full max-w-md p-8 rounded-2xl bg-white dark:bg-surface-card border border-slate-200 dark:border-gray-800 shadow-xl space-y-6 text-center">
       <div className="space-y-2">
         <div className="w-12 h-12 rounded-2xl bg-gradient-to-tr from-indigo-600 to-violet-500 flex items-center justify-center shadow-lg shadow-indigo-500/25 mx-auto">
           <Sparkles className="w-6 h-6 text-white" />
         </div>
-        <h2 className="text-2xl font-bold text-white">Email Verification</h2>
-        <p className="text-xs text-gray-400">
+        <h2 className="text-2xl font-bold text-slate-900 dark:text-white">Email Verification</h2>
+        <p className="text-xs text-slate-500 dark:text-gray-400">
           Confirming your email address for AI Career Copilot
         </p>
       </div>
@@ -59,20 +59,20 @@ function VerifyEmailForm() {
       {loading && (
         <div className="py-8 flex flex-col items-center justify-center space-y-3">
           <Loader2 className="w-8 h-8 text-indigo-500 animate-spin" />
-          <p className="text-xs text-gray-500">Verifying security token...</p>
+          <p className="text-xs text-slate-500 dark:text-gray-400">Verifying security token...</p>
         </div>
       )}
 
       {error && (
-        <div className="p-4 rounded-xl bg-red-500/10 border border-red-500/20 text-red-400 text-xs flex items-center justify-center gap-2.5 mx-auto">
-          <AlertCircle className="w-4 h-4 text-red-400 shrink-0" />
+        <div className="p-4 rounded-xl bg-rose-50 dark:bg-red-500/10 border border-rose-200 dark:border-red-500/20 text-rose-700 dark:text-red-400 text-xs flex items-center justify-center gap-2.5 mx-auto">
+          <AlertCircle className="w-4 h-4 shrink-0" />
           <span>{error}</span>
         </div>
       )}
 
       {success && (
-        <div className="p-4 rounded-xl bg-emerald-500/10 border border-emerald-500/20 text-emerald-400 text-xs flex items-center justify-center gap-2.5 mx-auto">
-          <CheckCircle className="w-4 h-4 text-emerald-400 shrink-0" />
+        <div className="p-4 rounded-xl bg-emerald-50 dark:bg-emerald-500/10 border border-emerald-200 dark:border-emerald-500/20 text-emerald-700 dark:text-emerald-400 text-xs flex items-center justify-center gap-2.5 mx-auto">
+          <CheckCircle className="w-4 h-4 shrink-0" />
           <span>{success}</span>
         </div>
       )}
@@ -83,7 +83,7 @@ function VerifyEmailForm() {
 export default function VerifyEmailPage() {
   return (
     <Suspense fallback={
-      <div className="min-h-screen w-full flex items-center justify-center bg-[#0b0f19]">
+      <div className="min-h-screen w-full flex items-center justify-center bg-slate-50 dark:bg-[#0b0f19]">
         <Loader2 className="w-8 h-8 text-indigo-500 animate-spin" />
       </div>
     }>

@@ -33,3 +33,16 @@ def test_malformed_pdf_error_handling():
     assert is_scanned is False
     assert ocr_required is False
     assert any("Malformed" in w for w in warnings)
+
+
+def test_candidate_extractor_does_not_fabricate_missing_fields():
+    from app.services.candidate_extractor import candidate_extractor
+
+    # Minimal plain text with only a name and email (no education, no jobs, no portfolio)
+    res = candidate_extractor.extract_candidate_profile("Jane Doe\njane@gmail.com\nSkills: Python")
+    profile = res.profile
+    assert profile.contact.email == "jane@gmail.com"
+    assert profile.contact.portfolio is None  # Must not treat @gmail.com as portfolio domain
+    assert profile.education == []
+    assert profile.experience == []
+    assert profile.years_of_experience == 0.0

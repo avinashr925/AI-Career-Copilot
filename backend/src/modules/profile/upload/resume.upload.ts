@@ -9,7 +9,7 @@ const upload = multer({
   limits: { fileSize: env.MAX_RESUME_SIZE_MB * 1024 * 1024, files: 1 },
   fileFilter: (_req, file, cb) => {
     if (!ALLOWED_RESUME_MIME_TYPES.includes(file.mimetype as (typeof ALLOWED_RESUME_MIME_TYPES)[number])) {
-      return cb(new BadRequestError("Only PDF and DOCX resumes are supported", "UNSUPPORTED_FILE_TYPE"));
+      return cb(new BadRequestError("Only PDF, DOCX, and TXT resumes are supported", "UNSUPPORTED_FILE_TYPE"));
     }
     cb(null, true);
   },

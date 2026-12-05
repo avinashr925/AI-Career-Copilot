@@ -118,17 +118,17 @@ function LiveJobCard() {
     <div className="p-4 rounded-xl border border-dashed border-slate-300 dark:border-gray-700 bg-slate-50 dark:bg-gray-900/40 space-y-3">
       <div className="flex items-center justify-between">
         <span className="text-xs font-bold text-slate-700 dark:text-gray-300">
-          Live Corpus
+          Job Discovery Engine
         </span>
         <span className="px-2 py-0.5 rounded-full bg-slate-200 dark:bg-gray-800 text-slate-600 dark:text-gray-400 text-xs font-medium">
-          Ready
+          Hybrid IR
         </span>
       </div>
       <p className="text-sm font-semibold text-slate-800 dark:text-gray-200 leading-tight">
-        13,542 Live Jobs Indexed
+        Greenhouse, Lever &amp; Ashby Sync Ready
       </p>
       <p className="text-[11px] text-slate-500 dark:text-gray-400">
-        Run <code className="px-1 py-0.5 rounded bg-slate-200 dark:bg-gray-800 font-mono text-[10px]">make dev</code> or sign in to query with full 5-signal hybrid rerank.
+        Sign in or view <Link href="/status" className="text-indigo-600 dark:text-indigo-400 underline">live index status</Link> to inspect currently indexed roles.
       </p>
       <Link
         href="/jobs"
@@ -270,51 +270,51 @@ export default function Home() {
               {/* Card 1: Live Job Match (Real API Component) */}
               <LiveJobCard />
 
-              {/* Card 2: Autonomous Agent */}
+              {/* Card 2: Autonomous Agent Preview */}
               <div className="p-4 rounded-xl border border-slate-200 dark:border-gray-800 bg-slate-50 dark:bg-gray-900/40 space-y-3">
                 <div className="flex items-center justify-between">
                   <span className="text-xs font-bold text-slate-900 dark:text-white flex items-center gap-1.5">
-                    <Cpu className="w-3.5 h-3.5 text-indigo-500" /> Agent Pipeline
+                    <Cpu className="w-3.5 h-3.5 text-indigo-500" /> Agent Pipeline (Sample)
                   </span>
-                  <span className="text-[11px] font-mono text-indigo-600 dark:text-indigo-400">Iter 2/6</span>
+                  <span className="text-[11px] font-mono text-indigo-600 dark:text-indigo-400">Confirm-Gated</span>
                 </div>
                 <div className="space-y-1.5 text-xs font-mono">
                   <div className="p-2 rounded bg-indigo-50 dark:bg-indigo-950/60 border border-indigo-200 dark:border-indigo-800 text-[11px] text-indigo-700 dark:text-indigo-300">
-                    ✓ tool: rank_jobs_for_candidate
+                    tool: rank_jobs_for_candidate
                   </div>
                   <div className="p-2 rounded bg-indigo-50 dark:bg-indigo-950/60 border border-indigo-200 dark:border-indigo-800 text-[11px] text-indigo-700 dark:text-indigo-300">
-                    ✓ tool: explain_ranking (job_id: seed-001)
+                    tool: save_job (user-confirmed)
                   </div>
                 </div>
                 <p className="text-[11px] text-slate-500 dark:text-gray-400 pt-1">
-                  Synthesized structured gap analysis and next steps.
+                  Mutating actions always pause for explicit user confirmation.
                 </p>
               </div>
 
-              {/* Card 3: Rubric Evaluation */}
+              {/* Card 3: Rubric Evaluation Preview */}
               <div className="p-4 rounded-xl border border-slate-200 dark:border-gray-800 bg-slate-50 dark:bg-gray-900/40 space-y-3">
                 <div className="flex items-center justify-between">
                   <span className="text-xs font-bold text-slate-900 dark:text-white flex items-center gap-1.5">
                     <Award className="w-3.5 h-3.5 text-amber-500" /> Rubric Evaluation
                   </span>
-                  <span className="text-xs font-bold text-indigo-600 dark:text-indigo-400">92% Overall</span>
+                  <span className="text-xs font-bold text-indigo-600 dark:text-indigo-400">Multi-Axis</span>
                 </div>
                 <div className="space-y-1 text-xs">
                   <div className="flex justify-between text-[11px]">
-                    <span className="text-slate-500 dark:text-gray-400">Concept Coverage</span>
-                    <span className="font-semibold text-slate-900 dark:text-white">95%</span>
+                    <span className="text-slate-500 dark:text-gray-400">Technical Accuracy</span>
+                    <span className="font-semibold text-slate-900 dark:text-white">Verified</span>
                   </div>
                   <div className="flex justify-between text-[11px]">
                     <span className="text-slate-500 dark:text-gray-400">Trade-Off Analysis</span>
-                    <span className="font-semibold text-slate-900 dark:text-white">90%</span>
+                    <span className="font-semibold text-slate-900 dark:text-white">Scored</span>
                   </div>
                   <div className="flex justify-between text-[11px]">
-                    <span className="text-slate-500 dark:text-gray-400">Big-O Efficiency</span>
-                    <span className="font-semibold text-slate-900 dark:text-white">88%</span>
+                    <span className="text-slate-500 dark:text-gray-400">STAR / Big-O Clarity</span>
+                    <span className="font-semibold text-slate-900 dark:text-white">Evaluated</span>
                   </div>
                 </div>
                 <div className="text-[11px] text-emerald-600 dark:text-emerald-400 font-medium pt-1">
-                  Identified: Redis sliding window, Lua atomicity
+                  Grounded feedback tailored to your interview track
                 </div>
               </div>
             </div>
@@ -437,33 +437,41 @@ export default function Home() {
                 Measured Retrieval & Ranking Quality
               </h3>
               <p className="text-xs text-slate-600 dark:text-gray-400 mt-1 max-w-lg">
-                Evaluated against 10 candidates over 30 annotated jobs (300 relevance judgments). Zero fabricated metrics.
+                View live retrieval MRR, nDCG@10, RAG faithfulness, and agent safety benchmarks generated directly from your workspace eval suite.
               </p>
             </div>
-            <Link
-              href="/signup"
-              className="py-2.5 px-5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-bold text-xs shadow-md shadow-indigo-600/30 transition-all self-start sm:self-auto shrink-0"
-            >
-              Start Free Today
-            </Link>
+            <div className="flex items-center gap-2 self-start sm:self-auto shrink-0">
+              <Link
+                href="/status"
+                className="py-2.5 px-4 rounded-xl border border-slate-300 dark:border-gray-700 text-slate-700 dark:text-gray-200 font-semibold text-xs"
+              >
+                System Status
+              </Link>
+              <Link
+                href="/signup"
+                className="py-2.5 px-5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-bold text-xs shadow-md shadow-indigo-600/30 transition-all"
+              >
+                Start Free Today
+              </Link>
+            </div>
           </div>
 
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 text-center">
             <div className="p-3 rounded-xl bg-white dark:bg-gray-900/60 border border-slate-200 dark:border-gray-800">
-              <span className="text-xs text-slate-500 dark:text-gray-400">MRR</span>
-              <p className="text-2xl font-extrabold text-indigo-600 dark:text-indigo-400">0.950</p>
+              <span className="text-xs text-slate-500 dark:text-gray-400">Retrieval Metric</span>
+              <p className="text-lg font-extrabold text-indigo-600 dark:text-indigo-400">MRR &amp; nDCG@10</p>
             </div>
             <div className="p-3 rounded-xl bg-white dark:bg-gray-900/60 border border-slate-200 dark:border-gray-800">
-              <span className="text-xs text-slate-500 dark:text-gray-400">nDCG@10</span>
-              <p className="text-2xl font-extrabold text-indigo-600 dark:text-indigo-400">0.892</p>
+              <span className="text-xs text-slate-500 dark:text-gray-400">RAG Verification</span>
+              <p className="text-lg font-extrabold text-indigo-600 dark:text-indigo-400">Claim-Level Judge</p>
             </div>
             <div className="p-3 rounded-xl bg-white dark:bg-gray-900/60 border border-slate-200 dark:border-gray-800">
-              <span className="text-xs text-slate-500 dark:text-gray-400">Precision@5</span>
-              <p className="text-2xl font-extrabold text-indigo-600 dark:text-indigo-400">0.820</p>
+              <span className="text-xs text-slate-500 dark:text-gray-400">Agent Safety</span>
+              <p className="text-lg font-extrabold text-indigo-600 dark:text-indigo-400">Confirm-Gated</p>
             </div>
             <div className="p-3 rounded-xl bg-white dark:bg-gray-900/60 border border-slate-200 dark:border-gray-800">
-              <span className="text-xs text-slate-500 dark:text-gray-400">Recall@10</span>
-              <p className="text-2xl font-extrabold text-indigo-600 dark:text-indigo-400">0.917</p>
+              <span className="text-xs text-slate-500 dark:text-gray-400">Calibration</span>
+              <p className="text-lg font-extrabold text-indigo-600 dark:text-indigo-400">Cohen&apos;s Kappa</p>
             </div>
           </div>
         </div>
@@ -480,7 +488,7 @@ export default function Home() {
             <span>• Production-Grade Job Intelligence</span>
           </div>
 
-          <div className="flex items-center gap-6">
+          <div className="flex flex-wrap items-center gap-6">
             <Link href="/dashboard" className="hover:text-slate-900 dark:hover:text-white transition-colors">
               Dashboard
             </Link>
@@ -490,11 +498,11 @@ export default function Home() {
             <Link href="/copilot" className="hover:text-slate-900 dark:hover:text-white transition-colors">
               AI Copilot
             </Link>
-            <Link href="/interview" className="hover:text-slate-900 dark:hover:text-white transition-colors">
-              Interviews
+            <Link href="/status" className="hover:text-slate-900 dark:hover:text-white transition-colors">
+              System Status
             </Link>
-            <Link href="/settings" className="hover:text-slate-900 dark:hover:text-white transition-colors">
-              Settings
+            <Link href="/privacy" className="hover:text-slate-900 dark:hover:text-white transition-colors">
+              Privacy &amp; Data
             </Link>
           </div>
 

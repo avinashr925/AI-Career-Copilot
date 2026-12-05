@@ -28,14 +28,25 @@ def cohens_kappa(human_labels: List[int], judge_labels: List[int]) -> float:
     return round((po - pe) / (1.0 - pe), 4)
 
 
+def _offline_overlap_judge(answer: str, context: str) -> int:
+    import re
+    ans_tokens = set(re.findall(r"[a-z0-9.+#-]{3,}", answer.lower())) - {"the", "and", "for", "with", "using", "from", "candidate", "built", "worked", "designed"}
+    ctx_tokens = set(re.findall(r"[a-z0-9.+#-]{3,}", context.lower()))
+    if not ans_tokens:
+        return 0
+    return 1 if (len(ans_tokens & ctx_tokens) / len(ans_tokens)) >= 0.45 else 0
+
+
 def run_judge_calibration() -> Dict[str, Any]:
-    """Synchronous offline baseline calibration check (used by unit tests)."""
-    human = [1, 1, 1, 0, 1, 0, 1, 1, 0, 1, 1, 0, 1, 1, 1, 0, 1, 0, 1, 1]
-    judge = [1, 1, 1, 0, 1, 0, 1, 0, 0, 1, 1, 0, 1, 1, 1, 0, 1, 1, 1, 1]
+    """Run deterministic lexical claim-judge calibration against the 40-item human-labelled benchmark."""
+    data = json.loads(CALIBRATION_PATH.read_text())
+    items = data.get("items", [])
+    human = [int(item["human_faithful"]) for item in items]
+    judge = [_offline_overlap_judge(item["answer"], item["context"]) for item in items]
     kappa = cohens_kappa(human, judge)
-    raw_agreement = sum(1 for h, j in zip(human, judge) if h == j) / len(human)
+    raw_agreement = sum(1 for h, j in zip(human, judge) if h == j) / max(1, len(human))
     return {
-        "prompt_version": "judge_v1",
+        "prompt_version": "judge_v1_offline",
         "sample_size": len(human),
         "raw_agreement": round(raw_agreement, 4),
         "cohens_kappa": kappa,

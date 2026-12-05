@@ -1,18 +1,19 @@
 import jwt, { SignOptions } from "jsonwebtoken";
+import { v4 as uuidv4 } from "uuid";
 import { env } from "@config/env";
 
 export interface AccessTokenPayload {
   sub: string; // user id
   role: "user" | "admin";
   emailVerified: boolean;
+  tokenVersion?: number;
 }
 
 export interface RefreshTokenPayload {
   sub: string;
   tokenId: string; // maps to a stored RefreshToken doc for revocation
+  family?: string;
 }
-
-import { v4 as uuidv4 } from "uuid";
 
 export function signAccessToken(payload: AccessTokenPayload): string {
   return jwt.sign({ ...payload, jti: uuidv4() }, env.JWT_ACCESS_SECRET, {

@@ -13,6 +13,7 @@ export interface IUser extends Document {
   googleId?: string;
   role: UserRole;
   isEmailVerified: boolean;
+  tokenVersion: number;
   emailVerificationTokenHash?: string;
   emailVerificationExpires?: Date;
   passwordResetTokenHash?: string;
@@ -37,6 +38,7 @@ export interface IUser extends Document {
     };
     college?: string;
     degree?: string;
+    branch?: string;
     graduationYear?: number;
     currentSemester?: number;
     cgpa?: number;
@@ -44,11 +46,22 @@ export interface IUser extends Document {
     programmingLanguages: string[];
     interests: string[];
     preferredRoles: string[];
+    preferredLocations: string[];
+    workModePreference?: "remote" | "hybrid" | "onsite" | "any";
+    jobTypePreference?: "internship" | "full-time" | "both";
     leetcodeUsername?: string;
     codeforcesUsername?: string;
     hackerrankUsername?: string;
     shortTermGoal?: string;
     longTermGoal?: string;
+  };
+  preferences: {
+    theme: "light" | "dark" | "system";
+    emailAlerts: boolean;
+    weeklyReport: boolean;
+    interviewReminders: boolean;
+    deadlineReminders: boolean;
+    jobMatchAlerts: boolean;
   };
   avatarUrl?: string;
   lastLoginAt?: Date;
@@ -72,13 +85,14 @@ const userSchema = new Schema<IUser>(
     googleId: { type: String, index: true, sparse: true },
     role: { type: String, enum: ["user", "admin"], default: "user" },
     isEmailVerified: { type: Boolean, default: false },
+    tokenVersion: { type: Number, default: 0 },
     emailVerificationTokenHash: { type: String, select: false },
     emailVerificationExpires: { type: Date, select: false },
     passwordResetTokenHash: { type: String, select: false },
     passwordResetExpires: { type: Date, select: false },
     onboarding: {
       completed: { type: Boolean, default: false },
-      currentStep: { type: Number, default: 0, min: 0, max: 5 },
+      currentStep: { type: Number, default: 0, min: 0, max: 4 },
       targetRole: { type: String, trim: true, maxlength: 150 },
       targetCompanies: { type: [String], default: [] },
       experienceLevel: { type: String, enum: ["student", "fresher", "professional"] },
@@ -100,6 +114,7 @@ const userSchema = new Schema<IUser>(
       },
       college: { type: String, trim: true, maxlength: 200 },
       degree: { type: String, trim: true, maxlength: 150 },
+      branch: { type: String, trim: true, maxlength: 150 },
       graduationYear: { type: Number },
       currentSemester: { type: Number },
       cgpa: { type: Number },
@@ -107,11 +122,22 @@ const userSchema = new Schema<IUser>(
       programmingLanguages: { type: [String], default: [] },
       interests: { type: [String], default: [] },
       preferredRoles: { type: [String], default: [] },
+      preferredLocations: { type: [String], default: [] },
+      workModePreference: { type: String, enum: ["remote", "hybrid", "onsite", "any"], default: "any" },
+      jobTypePreference: { type: String, enum: ["internship", "full-time", "both"], default: "both" },
       leetcodeUsername: { type: String, trim: true, maxlength: 100 },
       codeforcesUsername: { type: String, trim: true, maxlength: 100 },
       hackerrankUsername: { type: String, trim: true, maxlength: 100 },
       shortTermGoal: { type: String, trim: true, maxlength: 500 },
       longTermGoal: { type: String, trim: true, maxlength: 500 },
+    },
+    preferences: {
+      theme: { type: String, enum: ["light", "dark", "system"], default: "system" },
+      emailAlerts: { type: Boolean, default: true },
+      weeklyReport: { type: Boolean, default: true },
+      interviewReminders: { type: Boolean, default: true },
+      deadlineReminders: { type: Boolean, default: true },
+      jobMatchAlerts: { type: Boolean, default: true },
     },
     avatarUrl: { type: String },
     lastLoginAt: { type: Date },

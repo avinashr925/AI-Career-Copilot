@@ -75,11 +75,20 @@ export function createApp(): Application {
 
   app.get("/api/v1/status", async (_req, res) => {
     const { aiClientService } = await import("@modules/ai/aiClient.service");
-    const index = await aiClientService.getCrawlHealth();
+    let index: any = { status: "unavailable" };
+    let aiReachable = false;
+    try {
+      index = await aiClientService.getCrawlHealth();
+      aiReachable = true;
+    } catch {
+      aiReachable = false;
+    }
+    const dbReady = mongoose.connection.readyState === 1;
     res.status(200).json({
       success: true,
       data: {
-        gateway: mongoose.connection.readyState === 1 ? "connected" : "disconnected",
+        gateway: dbReady ? "connected" : "disconnected",
+        aiService: aiReachable ? "connected" : "degraded",
         index,
         timestamp: new Date().toISOString(),
       },
@@ -99,8 +108,9 @@ export function createApp(): Application {
   app.use("/api/v1/notifications", notificationRoutes);
   app.use("/api/v1/settings", settingsRoutes);
   app.use("/api/v1/admin", adminRoutes);
-  app.use("/api/v1/jobs", jobTrackerRoutes);
+  // Mount /jobs/discovery before /jobs so public /jobs/discovery/preview isn't shadowed by jobTracker's requireAuth or /:id
   app.use("/api/v1/jobs/discovery", jobsDiscoveryRoutes);
+  app.use("/api/v1/jobs", jobTrackerRoutes);
   app.use("/api/v1/agent", agentRoutes);
   app.use("/api/v1/evaluation", evaluationRoutes);
 

@@ -91,6 +91,20 @@ class LLMNotConfiguredError(RuntimeError):
 class LLMClient:
     def __init__(self, timeout_sec: float = 30.0) -> None:
         self.timeout_sec = timeout_sec
+        self._client: Optional[httpx.AsyncClient] = None
+
+    def _get_client(self) -> httpx.AsyncClient:
+        if self._client is None or self._client.is_closed:
+            self._client = httpx.AsyncClient(
+                timeout=self.timeout_sec,
+                limits=httpx.Limits(max_connections=50, max_keepalive_connections=20),
+            )
+        return self._client
+
+    async def close(self) -> None:
+        if self._client is not None and not self._client.is_closed:
+            await self._client.aclose()
+            self._client = None
 
     def resolve_provider(self) -> tuple[str, str, str]:
         """Return (provider, api_key, default_model) from settings."""
@@ -193,13 +207,13 @@ class LLMClient:
         provider, api_key, model = self.resolve_provider()
         t0 = time.monotonic()
         try:
-            async with httpx.AsyncClient() as client:
-                if provider == "openai":
-                    res = await self._openai_complete(client, api_key, model, system_prompt, messages, tools, temperature, max_tokens)
-                elif provider == "anthropic":
-                    res = await self._anthropic_complete(client, api_key, model, system_prompt, messages, tools, temperature, max_tokens)
-                else:
-                    res = await self._gemini_complete(client, api_key, model, system_prompt, messages, tools, temperature, max_tokens)
+            client = self._get_client()
+            if provider == "openai":
+                res = await self._openai_complete(client, api_key, model, system_prompt, messages, tools, temperature, max_tokens)
+            elif provider == "anthropic":
+                res = await self._anthropic_complete(client, api_key, model, system_prompt, messages, tools, temperature, max_tokens)
+            else:
+                res = await self._gemini_complete(client, api_key, model, system_prompt, messages, tools, temperature, max_tokens)
         except Exception as exc:
             latency_ms = int((time.monotonic() - t0) * 1000)
             await self._log_llm_call(
@@ -362,39 +376,39 @@ class LLMClient:
         acc: Dict[int, Dict[str, str]] = {}
         token_in = 0
         token_out = 0
-        async with httpx.AsyncClient(timeout=self.timeout_sec) as client:
-            async with client.stream(
-                "POST", "https://api.openai.com/v1/chat/completions",
-                headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
-                json=payload,
-            ) as resp:
-                resp.raise_for_status()
-                async for line in resp.aiter_lines():
-                    if not line.startswith("data: "):
-                        continue
-                    raw = line[6:].strip()
-                    if raw == "[DONE]":
-                        break
-                    chunk = json.loads(raw)
-                    if chunk.get("usage"):
-                        token_in = chunk["usage"].get("prompt_tokens", 0)
-                        token_out = chunk["usage"].get("completion_tokens", 0)
-                    choices = chunk.get("choices") or []
-                    if not choices:
-                        continue
-                    delta = choices[0].get("delta") or {}
-                    if delta.get("content"):
-                        yield LLMStreamEvent(kind="text_delta", text=delta["content"])
-                    for tc_delta in delta.get("tool_calls") or []:
-                        idx = tc_delta["index"]
-                        slot = acc.setdefault(idx, {"id": "", "name": "", "arguments": ""})
-                        if tc_delta.get("id"):
-                            slot["id"] = tc_delta["id"]
-                        fn = tc_delta.get("function") or {}
-                        if fn.get("name"):
-                            slot["name"] = fn["name"]
-                        if fn.get("arguments"):
-                            slot["arguments"] += fn["arguments"]
+        client = self._get_client()
+        async with client.stream(
+            "POST", "https://api.openai.com/v1/chat/completions",
+            headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
+            json=payload,
+        ) as resp:
+            resp.raise_for_status()
+            async for line in resp.aiter_lines():
+                if not line.startswith("data: "):
+                    continue
+                raw = line[6:].strip()
+                if raw == "[DONE]":
+                    break
+                chunk = json.loads(raw)
+                if chunk.get("usage"):
+                    token_in = chunk["usage"].get("prompt_tokens", 0)
+                    token_out = chunk["usage"].get("completion_tokens", 0)
+                choices = chunk.get("choices") or []
+                if not choices:
+                    continue
+                delta = choices[0].get("delta") or {}
+                if delta.get("content"):
+                    yield LLMStreamEvent(kind="text_delta", text=delta["content"])
+                for tc_delta in delta.get("tool_calls") or []:
+                    idx = tc_delta["index"]
+                    slot = acc.setdefault(idx, {"id": "", "name": "", "arguments": ""})
+                    if tc_delta.get("id"):
+                        slot["id"] = tc_delta["id"]
+                    fn = tc_delta.get("function") or {}
+                    if fn.get("name"):
+                        slot["name"] = fn["name"]
+                    if fn.get("arguments"):
+                        slot["arguments"] += fn["arguments"]
 
         for idx in sorted(acc.keys()):
             slot = acc[idx]
@@ -465,36 +479,36 @@ class LLMClient:
         tool_blocks: Dict[int, Dict[str, str]] = {}
         token_in = 0
         token_out = 0
-        async with httpx.AsyncClient(timeout=self.timeout_sec) as client:
-            async with client.stream(
-                "POST", "https://api.anthropic.com/v1/messages",
-                headers={"x-api-key": api_key, "anthropic-version": "2023-06-01", "Content-Type": "application/json"},
-                json=payload,
-            ) as resp:
-                resp.raise_for_status()
-                async for line in resp.aiter_lines():
-                    if not line.startswith("data: "):
-                        continue
-                    ev = json.loads(line[6:].strip())
-                    etype = ev.get("type")
-                    if etype == "message_start":
-                        token_in = (ev.get("message") or {}).get("usage", {}).get("input_tokens", 0)
-                    elif etype == "message_delta":
-                        token_out = (ev.get("usage") or {}).get("output_tokens", 0)
-                    elif etype == "content_block_start":
-                        cb = ev.get("content_block") or {}
-                        if cb.get("type") == "tool_use":
-                            tool_blocks[ev["index"]] = {"id": cb["id"], "name": cb["name"], "partial": ""}
-                    elif etype == "content_block_delta":
-                        delta = ev.get("delta") or {}
-                        if delta.get("type") == "text_delta":
-                            yield LLMStreamEvent(kind="text_delta", text=delta.get("text", ""))
-                        elif delta.get("type") == "input_json_delta" and ev["index"] in tool_blocks:
-                            tool_blocks[ev["index"]]["partial"] += delta.get("partial_json", "")
-                    elif etype == "content_block_stop" and ev["index"] in tool_blocks:
-                        blk = tool_blocks.pop(ev["index"])
-                        args = json.loads(blk["partial"] or "{}")
-                        yield LLMStreamEvent(kind="tool_call", tool_call=LLMToolCall(id=blk["id"], name=blk["name"], arguments=args))
+        client = self._get_client()
+        async with client.stream(
+            "POST", "https://api.anthropic.com/v1/messages",
+            headers={"x-api-key": api_key, "anthropic-version": "2023-06-01", "Content-Type": "application/json"},
+            json=payload,
+        ) as resp:
+            resp.raise_for_status()
+            async for line in resp.aiter_lines():
+                if not line.startswith("data: "):
+                    continue
+                ev = json.loads(line[6:].strip())
+                etype = ev.get("type")
+                if etype == "message_start":
+                    token_in = (ev.get("message") or {}).get("usage", {}).get("input_tokens", 0)
+                elif etype == "message_delta":
+                    token_out = (ev.get("usage") or {}).get("output_tokens", 0)
+                elif etype == "content_block_start":
+                    cb = ev.get("content_block") or {}
+                    if cb.get("type") == "tool_use":
+                        tool_blocks[ev["index"]] = {"id": cb["id"], "name": cb["name"], "partial": ""}
+                elif etype == "content_block_delta":
+                    delta = ev.get("delta") or {}
+                    if delta.get("type") == "text_delta":
+                        yield LLMStreamEvent(kind="text_delta", text=delta.get("text", ""))
+                    elif delta.get("type") == "input_json_delta" and ev["index"] in tool_blocks:
+                        tool_blocks[ev["index"]]["partial"] += delta.get("partial_json", "")
+                elif etype == "content_block_stop" and ev["index"] in tool_blocks:
+                    blk = tool_blocks.pop(ev["index"])
+                    args = json.loads(blk["partial"] or "{}")
+                    yield LLMStreamEvent(kind="tool_call", tool_call=LLMToolCall(id=blk["id"], name=blk["name"], arguments=args))
         yield LLMStreamEvent(kind="done", token_in=token_in, token_out=token_out)
 
     # ---- Gemini Adapter ----

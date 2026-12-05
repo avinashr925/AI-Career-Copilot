@@ -133,6 +133,11 @@ class AgentMemoryService:
     async def delete_memory(
         self, user_ref: str, memory_id: str, session: Optional[AsyncSession] = None
     ) -> bool:
+        try:
+            parsed_uuid = uuid.UUID(memory_id)
+        except (ValueError, TypeError) as exc:
+            raise ValueError(f"Invalid memory ID format: {memory_id}") from exc
+
         owns = session is None
         if owns:
             session = AsyncSessionLocal()
@@ -141,7 +146,7 @@ class AgentMemoryService:
             cand_subq = select(Candidate.id).where(Candidate.user_ref == user_ref)
             res = await session.execute(
                 delete(AgentMemory).where(
-                    AgentMemory.id == uuid.UUID(memory_id),
+                    AgentMemory.id == parsed_uuid,
                     AgentMemory.candidate_id.in_(cand_subq),
                 )
             )
@@ -168,8 +173,8 @@ class AgentMemoryService:
             for m in older[-6:]
         ]
         summary_msg = {
-            "role": "system",
-            "content": "Earlier conversation summary:\n" + "\n".join(summary_lines),
+            "role": "user",
+            "content": "<earlier_conversation_summary>\n" + "\n".join(summary_lines) + "\n</earlier_conversation_summary>",
         }
         return [summary_msg] + recent
 

@@ -23,6 +23,7 @@ const envSchema = z.object({
 
   GOOGLE_CLIENT_ID: z.string().optional(),
   GOOGLE_CLIENT_SECRET: z.string().optional(),
+  GOOGLE_CALLBACK_URL: z.string().url().optional(),
 
   SMTP_HOST: z.string().optional(),
   SMTP_PORT: z.coerce.number().optional(),
@@ -43,6 +44,7 @@ const envSchema = z.object({
   // Shared secret for authenticating calls to the AI service.
   INTERNAL_API_SECRET: z.string().min(32, "INTERNAL_API_SECRET must be at least 32 chars"),
   REDIS_URL: z.string().default("redis://127.0.0.1:6379"),
+  GITHUB_TOKEN: z.string().optional(),
 });
 
 const parsed = envSchema.safeParse(process.env);

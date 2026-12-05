@@ -39,8 +39,8 @@ class CrossEncoderReranker:
             return None
         try:
             scores = list(model.rerank(query, documents, batch_size=32))
-            # Sigmoid normalize logits to (0, 1)
-            return [1.0 / (1.0 + math.exp(-float(s))) for s in scores]
+            # Sigmoid normalize logits to (0, 1) with overflow clamping
+            return [1.0 / (1.0 + math.exp(-max(-50.0, min(50.0, float(s))))) for s in scores]
         except Exception as exc:
             logger.warning("CrossEncoder rerank failed (%s); falling back.", exc)
             return None

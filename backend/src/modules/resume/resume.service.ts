@@ -7,6 +7,9 @@ import { NotFoundError, BadRequestError } from "@utils/AppError";
 import { resumeParserService } from "./services/resumeParser.service";
 import { resumeQueueService } from "./services/resumeQueue.service";
 import { resumeComparisonService, ComparisonResult } from "./services/resumeComparison.service";
+import { aiClientService } from "@modules/ai/aiClient.service";
+import { recommendationService } from "@modules/ml/services/recommendation.service";
+import { logger } from "@utils/logger";
 
 export const resumeService = {
   async uploadResume(
@@ -23,14 +26,11 @@ export const resumeService = {
     const user = await User.findById(userId);
     if (!user) throw new NotFoundError("User not found");
 
-    // Compute next version number
     const lastResume = await Resume.findOne({ userId }).sort({ version: -1 });
     const nextVersion = lastResume ? lastResume.version + 1 : 1;
 
-    // Unset primary flag on older versions if this is new primary
     await Resume.updateMany({ userId }, { isPrimary: false });
 
-    // Store in storage layer
     const stored = await storageService.save({
       buffer: file.buffer,
       originalName: file.originalname,
@@ -38,17 +38,33 @@ export const resumeService = {
       ownerId: userId,
     });
 
-    // Parse raw text and extract structured sections using AI service or local parser
     let rawText = "";
     let parsedSections: IResumeSection;
+    let isScanned = false;
+    let status: "pending" | "parsed" | "ocr_required" | "failed" = "parsed";
+    let warnings: string[] = [];
 
-    const aiParsed = await resumeParserService.parseWithAIService(file.buffer, file.originalname, file.mimetype);
-    if (aiParsed && aiParsed.rawText) {
+    const aiParsed = await resumeParserService.parseWithAIService(
+      file.buffer,
+      file.originalname,
+      file.mimetype,
+      userId
+    );
+
+    if (aiParsed) {
       rawText = aiParsed.rawText;
       parsedSections = aiParsed.sections;
+      isScanned = aiParsed.isScanned;
+      warnings = aiParsed.warnings;
+      if (aiParsed.ocrRequired) {
+        status = "ocr_required";
+      }
     } else {
       rawText = resumeParserService.extractTextFromBuffer(file.buffer, file.mimetype);
       parsedSections = resumeParserService.parseTextToSections(rawText, user.name, user.email);
+      if (!rawText && file.mimetype !== "text/plain") {
+        warnings = ["AI parsing service was unavailable; binary document queued for parsing retry."];
+      }
     }
 
     const resumeDoc = await Resume.create({
@@ -65,13 +81,17 @@ export const resumeService = {
       },
       rawText,
       parsedSections,
-      status: "parsed",
+      status,
+      isScanned,
+      warnings,
     });
 
-    // Enqueue async background vector indexing & background sync
-    await resumeQueueService.processResumeAsync(userId, resumeDoc._id.toString());
+    recommendationService.invalidateUserCache(userId);
 
-    // Sync with User onboarding profile for backward compatibility
+    if (rawText.trim()) {
+      await resumeQueueService.processResumeAsync(userId, resumeDoc._id.toString());
+    }
+
     user.onboarding.resumeFile = {
       key: stored.key,
       originalName: stored.originalName,
@@ -114,10 +134,18 @@ export const resumeService = {
     resume.isPrimary = true;
     await resume.save();
 
+    recommendationService.invalidateUserCache(userId);
+
     const user = await User.findById(userId);
     if (user) {
       user.onboarding.resumeFile = resume.fileMeta;
       await user.save();
+    }
+
+    if (resume.rawText.trim()) {
+      await aiClientService
+        .indexResumeForRag(userId, resume._id.toString(), resume.rawText, resume.title)
+        .catch(() => {});
     }
 
     return resume;
@@ -137,8 +165,12 @@ export const resumeService = {
 
     await storageService.delete(resume.fileMeta.key).catch(() => {});
     await Resume.deleteOne({ _id: resumeId });
+    recommendationService.invalidateUserCache(userId);
 
-    // If deleted resume was primary, reassign primary to latest remaining version
+    await aiClientService.deleteCandidateDocument(userId, resumeId).catch((err) => {
+      logger.warn({ msg: "Could not delete resume vector chunks from AI service", err: err?.message, userId, resumeId });
+    });
+
     if (resume.isPrimary) {
       const latest = await Resume.findOne({ userId }).sort({ version: -1 });
       if (latest) {
@@ -161,9 +193,42 @@ export const resumeService = {
 
   async updateParsedSections(userId: string, resumeId: string, sections: Partial<IResume["parsedSections"]>): Promise<IResume> {
     const resume = await this.getResumeById(userId, resumeId);
-    resume.parsedSections = { ...resume.parsedSections, ...sections };
+    if (sections.summary !== undefined) resume.parsedSections.summary = sections.summary;
+    if (sections.skills !== undefined) resume.parsedSections.skills = sections.skills;
+    if (sections.experience !== undefined) resume.parsedSections.experience = sections.experience;
+    if (sections.education !== undefined) resume.parsedSections.education = sections.education;
+    if (sections.projects !== undefined) resume.parsedSections.projects = sections.projects;
+    if (sections.certifications !== undefined) resume.parsedSections.certifications = sections.certifications;
     await resume.save();
+
+    recommendationService.invalidateUserCache(userId);
+
+    if (resume.isPrimary) {
+      const updatedText = [
+        resume.rawText,
+        resume.parsedSections.summary || "",
+        resume.parsedSections.skills?.length ? `Skills: ${resume.parsedSections.skills.join(", ")}` : "",
+      ]
+        .filter(Boolean)
+        .join("\n");
+      if (updatedText.trim()) {
+        await aiClientService
+          .indexResumeForRag(userId, resume._id.toString(), updatedText, resume.title)
+          .catch(() => {});
+      }
+    }
+
     return resume;
+  },
+
+  async tailorForJob(userId: string, resumeId: string, jobId: string) {
+    const resume = await this.getResumeById(userId, resumeId);
+    if (resume.rawText.trim()) {
+      await aiClientService
+        .indexResumeForRag(userId, resume._id.toString(), resume.rawText, resume.title)
+        .catch(() => {});
+    }
+    return aiClientService.tailorResume(userId, jobId);
   },
 
   async compareResumes(userId: string, versionAId: string, versionBId: string): Promise<ComparisonResult> {
@@ -175,7 +240,7 @@ export const resumeService = {
     return {
       totalVersions: resumes.length,
       latestVersion: resumes.length > 0 ? resumes[resumes.length - 1].version : 0,
-      skillsGrowth: resumes.map(r => ({
+      skillsGrowth: resumes.map((r) => ({
         version: r.version,
         title: r.title,
         skillsCount: r.parsedSections.skills.length,

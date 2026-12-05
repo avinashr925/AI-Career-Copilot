@@ -31,10 +31,18 @@ class CandidateExtractorService:
         github_match = re.search(r"(?:https?://)?(?:www\.)?github\.com/([A-Za-z0-9_-]+)", text, re.IGNORECASE)
         github = f"https://github.com/{github_match.group(1)}" if github_match else None
         
-        # 5. Portfolio / personal site
-        portfolio_match = re.search(r"(?:https?://)?(?:www\.)?([A-Za-z0-9-]+\.(?:io|dev|me|tech|com))", text, re.IGNORECASE)
+        # 5. Portfolio / personal site (never match email domains like @gmail.com)
+        portfolio_match = re.search(
+            r"(?:https?://(?:www\.)?|www\.)([A-Za-z0-9-]+\.(?:io|dev|me|tech|com|org|net)(?:/[^\s]*)?)",
+            text,
+            re.IGNORECASE,
+        )
         portfolio = None
-        if portfolio_match and "linkedin" not in portfolio_match.group(0).lower() and "github" not in portfolio_match.group(0).lower():
+        if (
+            portfolio_match
+            and "linkedin" not in portfolio_match.group(0).lower()
+            and "github" not in portfolio_match.group(0).lower()
+        ):
             portfolio = portfolio_match.group(0)
             if not portfolio.startswith("http"):
                 portfolio = f"https://{portfolio}"
@@ -144,12 +152,13 @@ class CandidateExtractorService:
                 end_d = date_match.group(2).strip()
                 is_curr = "present" in end_d.lower() or "current" in end_d.lower()
                 
-                # Title and company often appear on the same line or line preceding
                 header_text = date_pattern.sub("", line).strip(" |,-")
                 parts = [p.strip() for p in re.split(r"[|,•–—]", header_text) if p.strip()]
-                
-                title = parts[0] if parts else "Software Engineer"
-                company = parts[1] if len(parts) > 1 else "Technology Organization"
+                if not parts:
+                    continue
+
+                title = parts[0]
+                company = parts[1] if len(parts) > 1 else ""
                 
                 current_exp = {
                     "title": title,
@@ -182,41 +191,43 @@ class CandidateExtractorService:
         return experiences
 
     def parse_education_blocks(self, lines: List[str]) -> List[CandidateEducation]:
+        if not lines:
+            return []
         educations: List[CandidateEducation] = []
         degree_patterns = [
             r"\b(B\.S\.|B\.A\.|Bachelor|Master|M\.S\.|M\.A\.|Ph\.D\.|Associate|B\.Tech|M\.Tech)\b[^\n,]*",
         ]
-        
+
         full_edu_text = "\n".join(lines)
         year_match = re.search(r"\b(19\d{2}|20\d{2})\b", full_edu_text)
         grad_year = year_match.group(0) if year_match else None
-        
-        gpa_match = re.search(r"\bGPA:?\s*(\d\.\d{1,2}(?:\s*/\s*4(?:\.0)?)?)\b", full_edu_text, re.I)
+
+        gpa_match = re.search(r"\b(?:GPA|CGPA|CPI):?\s*(\d{1,2}(?:\.\d{1,2})?(?:\s*/\s*(?:4(?:\.0)?|10(?:\.0)?))?)\b", full_edu_text, re.I)
         gpa = gpa_match.group(1) if gpa_match else None
-        
-        degree = "B.S. in Computer Science"
-        institution = "Accredited University"
-        
+
+        degree: Optional[str] = None
+        institution: Optional[str] = None
+
         for p in degree_patterns:
             m = re.search(p, full_edu_text, re.I)
             if m:
                 degree = m.group(0).strip()
                 break
-                
-        # Look for university name
+
         for line in lines:
             if re.search(r"\b(university|college|institute|polytechnic|academy|school)\b", line, re.I):
                 institution = line.strip()
                 break
-                
-        educations.append(
-            CandidateEducation(
-                degree=degree,
-                institution=institution,
-                graduation_year=grad_year,
-                gpa=gpa
+
+        if degree or institution:
+            educations.append(
+                CandidateEducation(
+                    degree=degree or "",
+                    institution=institution or "",
+                    graduation_year=grad_year,
+                    gpa=gpa,
+                )
             )
-        )
         return educations
 
     def parse_projects_blocks(self, lines: List[str]) -> List[CandidateProject]:
@@ -295,11 +306,17 @@ class CandidateExtractorService:
             top_skills = ", ".join([s.canonical_name for s in skills[:5]])
             summary = f"Software Engineering candidate with competencies in {top_skills}."
 
-        # Compute experience years
+        # Compute actual experience years from parsed dates (never fabricate flat 1.5/block)
+        from datetime import datetime, timezone
+        current_year = datetime.now(timezone.utc).year
         years_of_experience = 0.0
         for exp in experience:
-            # Estimate roughly 1.5 - 2 years per distinct dated block if exact months unavailable
-            years_of_experience += 1.5
+            s_m = re.search(r"(19\d{2}|20\d{2})", exp.start_date or "")
+            e_m = re.search(r"(19\d{2}|20\d{2})", exp.end_date or "")
+            if s_m:
+                start_y = int(s_m.group(1))
+                end_y = current_year if exp.is_current else (int(e_m.group(1)) if e_m else start_y)
+                years_of_experience += max(0.5, float(end_y - start_y) if end_y > start_y else 0.5)
 
         # Infer experience level
         if years_of_experience <= 1.0 or any("intern" in exp.title.lower() for exp in experience):

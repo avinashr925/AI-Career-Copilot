@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
 import { apiFetch } from "@/lib/api";
 import {
@@ -31,24 +31,28 @@ interface DomainCluster {
 }
 
 interface RoadmapPhase {
+  milestoneId?: string;
   step: number;
   title: string;
   timeline: string;
   status: string;
+  completed?: boolean;
   deliverable: string;
 }
 
 export default function CareerPage() {
-  const [selectedRole, setSelectedRole] = useState("Backend Infrastructure Engineer");
+  const queryClient = useQueryClient();
+  const [selectedRole, setSelectedRole] = useState("Backend Engineer");
+  const roleParam = encodeURIComponent(selectedRole);
 
   const { data: scoreData, isLoading: scoreLoading, error: scoreError } = useQuery({
-    queryKey: ["career-score"],
-    queryFn: () => apiFetch<any>("/career/score"),
+    queryKey: ["career-score", selectedRole],
+    queryFn: () => apiFetch<any>(`/career/score?role=${roleParam}`),
   });
 
   const { data: matrixData, isLoading: matrixLoading } = useQuery({
-    queryKey: ["skill-gap"],
-    queryFn: () => apiFetch<any>("/career/skill-gap"),
+    queryKey: ["skill-gap", selectedRole],
+    queryFn: () => apiFetch<any>(`/career/skill-gap?role=${roleParam}`),
   });
 
   const { data: mlFitData, isLoading: mlLoading } = useQuery({
@@ -57,8 +61,23 @@ export default function CareerPage() {
   });
 
   const { data: roadmapData, isLoading: roadmapLoading } = useQuery({
-    queryKey: ["roadmap"],
-    queryFn: () => apiFetch<any>("/career/roadmap"),
+    queryKey: ["roadmap", selectedRole],
+    queryFn: () => apiFetch<any>(`/career/roadmap?role=${roleParam}`),
+  });
+
+  const toggleMilestoneMutation = useMutation({
+    mutationFn: ({ milestoneId, completed }: { milestoneId: string; completed: boolean }) =>
+      apiFetch("/career/roadmap/milestone", {
+        method: "PATCH",
+        body: JSON.stringify({
+          targetRole: roadmapData?.data?.targetRole || selectedRole,
+          milestoneId,
+          completed,
+        }),
+      }),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["roadmap", selectedRole] });
+    },
   });
 
   const score = scoreData?.data;
@@ -98,12 +117,14 @@ export default function CareerPage() {
           <select
             value={selectedRole}
             onChange={(e) => setSelectedRole(e.target.value)}
+            aria-label="Target role for skill gap and roadmap"
             className="py-1.5 px-3 rounded-xl bg-slate-100 dark:bg-gray-900 border border-slate-200 dark:border-gray-800 text-xs font-semibold text-slate-900 dark:text-white focus:outline-none"
           >
-            <option value="Backend Infrastructure Engineer">Backend Infrastructure Engineer</option>
-            <option value="Distributed Systems Engineer">Distributed Systems Engineer</option>
-            <option value="Machine Learning Engineer">Machine Learning Engineer</option>
-            <option value="Full-Stack Architect">Full-Stack Architect</option>
+            <option value="Backend Engineer">Backend Engineer</option>
+            <option value="Full-Stack Developer">Full-Stack Developer</option>
+            <option value="AI/ML Engineer">AI/ML Engineer</option>
+            <option value="Frontend Engineer">Frontend Engineer</option>
+            <option value="DevOps / SRE">DevOps / SRE</option>
           </select>
         </div>
       </div>
@@ -136,12 +157,13 @@ export default function CareerPage() {
               <span className="text-xs font-semibold text-indigo-600 dark:text-indigo-400 uppercase tracking-wider">
                 Placement Readiness Rating
               </span>
-              <h2 className="text-2xl font-extrabold text-slate-900 dark:text-white">
-                Overall Domain Match: {score.overallCareerScore}%
-              </h2>
-              <p className="text-xs text-slate-600 dark:text-gray-400">
-                Targeting {score.targetRole || selectedRole} • {score.percentileVsPeers}th percentile readiness score.
-              </p>
+                <h2 className="text-2xl font-extrabold text-slate-900 dark:text-white">
+                  Overall Domain Match: {score.overallCareerScore}%
+                </h2>
+                <p className="text-xs text-slate-600 dark:text-gray-400">
+                  Targeting {score.targetRole || selectedRole}
+                  {typeof score.percentileVsPeers === "number" ? ` • ${score.percentileVsPeers}th percentile` : ""}
+                </p>
             </div>
             <div className="flex items-center gap-2">
               <span className="px-3.5 py-1.5 rounded-full bg-emerald-50 dark:bg-emerald-950/60 border border-emerald-200 dark:border-emerald-800 text-emerald-700 dark:text-emerald-300 text-xs font-bold flex items-center gap-1.5">
@@ -284,36 +306,54 @@ export default function CareerPage() {
             <div className="p-6 text-center text-xs text-slate-500 dark:text-gray-400">No roadmap phases available.</div>
           ) : (
             <div className="space-y-3">
-              {roadmapPhases.map((phase) => (
-                <div
-                  key={phase.step}
-                  className="p-4 rounded-xl border border-slate-200 dark:border-gray-800 bg-slate-50 dark:bg-gray-900/40 space-y-1.5"
-                >
-                  <div className="flex items-center justify-between">
-                    <span className="text-xs font-bold text-slate-900 dark:text-white">
-                      {phase.step}. {phase.title}
-                    </span>
-                    <span
-                      className={`px-2 py-0.5 rounded-full text-[10px] font-semibold flex items-center gap-1 ${
-                        phase.status === "completed"
-                          ? "bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800"
-                          : phase.status === "in_progress"
-                          ? "bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800"
-                          : "bg-slate-100 dark:bg-gray-800 text-slate-500 dark:text-gray-400"
-                      }`}
-                    >
-                      {phase.status === "completed" ? (
-                        <CheckCircle2 className="w-3 h-3" />
-                      ) : phase.status === "in_progress" ? (
-                        <Clock className="w-3 h-3" />
-                      ) : null}
-                      {phase.status === "completed" ? "Completed" : phase.status === "in_progress" ? "In Progress" : "Upcoming"}
-                    </span>
+              {roadmapPhases.map((phase) => {
+                const isDone = phase.completed || phase.status === "completed";
+                const mId = phase.milestoneId || `step_${phase.step}`;
+                return (
+                  <div
+                    key={mId}
+                    className="p-4 rounded-xl border border-slate-200 dark:border-gray-800 bg-slate-50 dark:bg-gray-900/40 space-y-1.5"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <label className="flex items-center gap-2 text-xs font-bold text-slate-900 dark:text-white cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={isDone}
+                          disabled={toggleMilestoneMutation.isPending}
+                          onChange={(e) =>
+                            toggleMilestoneMutation.mutate({
+                              milestoneId: mId,
+                              completed: e.target.checked,
+                            })
+                          }
+                          className="rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
+                        />
+                        <span>
+                          {phase.step}. {phase.title}
+                        </span>
+                      </label>
+                      <span
+                        className={`px-2 py-0.5 rounded-full text-[10px] font-semibold flex items-center gap-1 shrink-0 ${
+                          isDone
+                            ? "bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800"
+                            : phase.status === "in_progress"
+                            ? "bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800"
+                            : "bg-slate-100 dark:bg-gray-800 text-slate-500 dark:text-gray-400"
+                        }`}
+                      >
+                        {isDone ? (
+                          <CheckCircle2 className="w-3 h-3" />
+                        ) : phase.status === "in_progress" ? (
+                          <Clock className="w-3 h-3" />
+                        ) : null}
+                        {isDone ? "Completed" : phase.status === "in_progress" ? "In Progress" : "Upcoming"}
+                      </span>
+                    </div>
+                    <p className="text-[11px] text-slate-600 dark:text-gray-400 leading-relaxed">{phase.deliverable}</p>
+                    <div className="text-[10px] text-slate-400 dark:text-gray-500 pt-0.5">{phase.timeline}</div>
                   </div>
-                  <p className="text-[11px] text-slate-600 dark:text-gray-400 leading-relaxed">{phase.deliverable}</p>
-                  <div className="text-[10px] text-slate-400 dark:text-gray-500 pt-0.5">{phase.timeline}</div>
-                </div>
-              ))}
+                );
+              })}
             </div>
           )}
         </div>

@@ -42,7 +42,29 @@ docker compose exec ai-service python scripts/seed_and_migrate.py
 
 ---
 
-## 4. Staging & Production Rollout + Rollback
+## 4. Backup & Restore Procedures
+
+### PostgreSQL + pgvector
+```bash
+# Backup (custom compressed archive)
+pg_dump "$DATABASE_URL" --format=custom --file="pg_backup_$(date +%F).dump"
+
+# Restore
+pg_restore --dbname="$DATABASE_URL" --clean --if-exists pg_backup_YYYY-MM-DD.dump
+```
+
+### MongoDB
+```bash
+# Backup
+mongodump --uri="$MONGO_URI" --archive="mongo_backup_$(date +%F).gz" --gzip
+
+# Restore
+mongorestore --uri="$MONGO_URI" --archive=mongo_backup_YYYY-MM-DD.gz --gzip --drop
+```
+
+---
+
+## 5. Staging & Production Rollout + Rollback
 
 1. Deploy `staging` branch: run `alembic upgrade head`, verify `/health` and `/ready` on `ai-service` and `backend`, run Playwright E2E against staging URL.
 2. Promote to `main` (production): Vercel auto-deploys frontend; backend/ai-service build from pinned Dockerfiles.

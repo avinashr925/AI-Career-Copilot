@@ -15,7 +15,7 @@ class ToolResult(BaseModel):
     error: Optional[str] = None
 
 class AgentMessage(BaseModel):
-    role: Literal["user", "assistant", "system", "tool"]
+    role: Literal["user", "assistant"]
     content: str
     tool_calls: Optional[List[ToolCall]] = None
     tool_results: Optional[List[ToolResult]] = None
@@ -34,5 +34,18 @@ class AgentChatResponse(BaseModel):
     tools_executed: List[ToolResult] = Field(default_factory=list)
     suggested_actions: List[str] = Field(default_factory=list)
     references: List[Dict[str, Any]] = Field(default_factory=list)
+    pending_confirmations: List[Dict[str, Any]] = Field(default_factory=list)
     iteration_count: int = 1
     tokens_used: int = 0
+
+
+class AgentConfirmRequest(BaseModel):
+    confirmation_token: str = Field(..., min_length=16, max_length=256)
+    approve: bool = True
+
+
+class AgentConfirmResponse(BaseModel):
+    status: str
+    action: str
+    job_id: str
+    details: Dict[str, Any] = Field(default_factory=dict)

@@ -3,11 +3,12 @@ import { Schema, model, Document, Types } from "mongoose";
 /**
  * We store a hash of each refresh token (never the raw token) so that a DB leak
  * doesn't hand out valid sessions. Rotation: every refresh issues a new token
- * and revokes the old one, so replayed tokens are detectable and rejected.
+ * in the same family and revokes the old one, so replayed tokens revoke the whole family.
  */
 export interface IRefreshToken extends Document {
   _id: Types.ObjectId;
   user: Types.ObjectId;
+  family: string;
   tokenHash: string;
   userAgent?: string;
   ip?: string;
@@ -20,6 +21,7 @@ export interface IRefreshToken extends Document {
 const refreshTokenSchema = new Schema<IRefreshToken>(
   {
     user: { type: Schema.Types.ObjectId, ref: "User", required: true, index: true },
+    family: { type: String, required: true, index: true },
     tokenHash: { type: String, required: true, unique: true },
     userAgent: { type: String },
     ip: { type: String },

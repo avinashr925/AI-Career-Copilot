@@ -1,5 +1,5 @@
 import { create } from "zustand";
-import { apiFetch } from "@/lib/api";
+import { apiFetch, getAccessToken, refreshAccessToken, setAccessToken } from "@/lib/api";
 
 interface UserProfile {
   id: string;
@@ -22,6 +22,7 @@ interface UserProfile {
     learningPreferences: string[];
     college?: string;
     degree?: string;
+    branch?: string;
     graduationYear?: number;
     currentSemester?: number;
     cgpa?: number;
@@ -29,6 +30,9 @@ interface UserProfile {
     programmingLanguages: string[];
     interests: string[];
     preferredRoles: string[];
+    preferredLocations?: string[];
+    workModePreference?: string;
+    jobTypePreference?: string;
     leetcodeUsername?: string;
     codeforcesUsername?: string;
     hackerrankUsername?: string;
@@ -43,11 +47,14 @@ interface AppState {
   token: string | null;
   authInitialized: boolean;
   commandPaletteOpen: boolean;
+  mobileSidebarOpen: boolean;
   unreadNotificationsCount: number;
-  setUser: (user: UserProfile | null, token?: string) => void;
-  logout: () => void;
+  setUser: (user: UserProfile | null, token?: string | null) => void;
+  logout: () => Promise<void>;
   setCommandPaletteOpen: (open: boolean) => void;
+  setMobileSidebarOpen: (open: boolean) => void;
   setUnreadNotificationsCount: (count: number) => void;
+  refreshUnreadCount: () => Promise<void>;
   initAuth: () => Promise<void>;
   fetchUser: () => Promise<void>;
 }
@@ -57,14 +64,15 @@ export const useStore = create<AppState>((set, get) => ({
   token: null,
   authInitialized: false,
   commandPaletteOpen: false,
+  mobileSidebarOpen: false,
   unreadNotificationsCount: 0,
   setUser: (user, token) => {
-    if (token) {
-      localStorage.setItem("accessToken", token);
-    } else if (token === null) {
-      localStorage.removeItem("accessToken");
+    if (token !== undefined) {
+      setAccessToken(token);
+      set({ user, token });
+    } else {
+      set({ user, token: get().token ?? getAccessToken() });
     }
-    set({ user, token: token || null });
   },
   logout: async () => {
     try {
@@ -72,25 +80,41 @@ export const useStore = create<AppState>((set, get) => ({
     } catch (err) {
       console.warn("Logout request failed:", err);
     }
-    localStorage.removeItem("accessToken");
-    set({ user: null, token: null });
+    setAccessToken(null);
+    set({ user: null, token: null, unreadNotificationsCount: 0 });
   },
   setCommandPaletteOpen: (open) => set({ commandPaletteOpen: open }),
+  setMobileSidebarOpen: (open) => set({ mobileSidebarOpen: open }),
   setUnreadNotificationsCount: (count) => set({ unreadNotificationsCount: count }),
+  refreshUnreadCount: async () => {
+    try {
+      const res = await apiFetch<{ success: boolean; data: { unreadCount: number } }>("/notifications/unread-count");
+      if (res.success && typeof res.data?.unreadCount === "number") {
+        set({ unreadNotificationsCount: res.data.unreadCount });
+      }
+    } catch {
+      // Ignore notification badge errors when unauthenticated or offline
+    }
+  },
   initAuth: async () => {
     if (get().authInitialized) return;
-    const token = typeof window !== "undefined" ? localStorage.getItem("accessToken") : null;
-    if (token) {
-      set({ token });
-      try {
+    try {
+      const refreshedToken = await refreshAccessToken();
+      if (refreshedToken) {
+        set({ token: refreshedToken });
         await get().fetchUser();
-      } catch (err) {
-        console.error("Failed to restore session:", err);
-        localStorage.removeItem("accessToken");
+        await get().refreshUnreadCount();
+      } else {
+        setAccessToken(null);
         set({ user: null, token: null });
       }
+    } catch (err) {
+      console.error("Failed to restore session:", err);
+      setAccessToken(null);
+      set({ user: null, token: null });
+    } finally {
+      set({ authInitialized: true });
     }
-    set({ authInitialized: true });
   },
   fetchUser: async () => {
     try {

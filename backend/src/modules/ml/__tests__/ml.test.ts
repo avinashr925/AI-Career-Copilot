@@ -11,7 +11,9 @@ const credentials = {
   password: "StrongPass1!",
 };
 
-const validPdfBuffer = Buffer.from("%PDF-1.4\n1 0 obj\n<< /Type /Catalog >>\nendobj\ntrailer\n<< /Root 1 0 R >>\n%%EOF");
+const validTxtBuffer = Buffer.from(
+  "John Doe\nSenior Backend Engineer\nSkills: TypeScript, Node.js, Python, PostgreSQL, Docker, FastAPI\nExperience: Built distributed REST APIs with Redis."
+);
 
 async function getAccessTokenAndUploadResume(): Promise<string> {
   await request(app).post("/api/v1/auth/register").send(credentials);
@@ -23,7 +25,7 @@ async function getAccessTokenAndUploadResume(): Promise<string> {
   await request(app)
     .post("/api/v1/resumes/upload")
     .set("Authorization", `Bearer ${token}`)
-    .attach("resume", validPdfBuffer, { filename: "ml_resume.pdf", contentType: "application/pdf" });
+    .attach("resume", validTxtBuffer, { filename: "ml_resume.txt", contentType: "text/plain" });
 
   return token;
 }
@@ -40,7 +42,7 @@ describe("Machine Learning Pipeline Module", () => {
   });
 
   it("predicts role fit, skill clusters, and returns evaluation metrics via REST API", async () => {
-    const evalSpy = jest.spyOn(aiClientService, "runEvaluation").mockResolvedValueOnce({
+    const evalSpy = jest.spyOn(aiClientService, "getLatestEvaluation").mockResolvedValueOnce({
       dataset_info: { num_benchmark_queries: 5 },
       models_comparison: {
         hybrid_retrieval_production: {

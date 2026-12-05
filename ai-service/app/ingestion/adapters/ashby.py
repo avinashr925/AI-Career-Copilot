@@ -1,5 +1,6 @@
 from datetime import datetime
 from typing import List, Optional
+from urllib.parse import quote
 import httpx
 
 from app.ingestion.adapters.base import JobSourceAdapter, RawJobPosting, fetch_json_with_retry
@@ -16,7 +17,7 @@ class AshbyAdapter(JobSourceAdapter):
     ) -> List[RawJobPosting]:
         if not board_token:
             return []
-        url = f"https://api.ashbyhq.com/posting-api/job-board/{board_token}?includeCompensation=true"
+        url = f"https://api.ashbyhq.com/posting-api/job-board/{quote(board_token, safe='')}?includeCompensation=true"
         data = await fetch_json_with_retry(client, url)
         if not data or not isinstance(data, dict):
             return []

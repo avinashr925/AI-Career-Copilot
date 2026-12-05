@@ -15,6 +15,9 @@ const PUBLIC_ROUTES = [
   "/forgot-password",
   "/reset-password",
   "/verify-email",
+  "/auth/callback",
+  "/status",
+  "/privacy",
 ];
 
 export function AuthGuard({ children }: { children: React.ReactNode }) {
@@ -48,6 +51,8 @@ export function AuthGuard({ children }: { children: React.ReactNode }) {
         // If onboarding is complete, prevent access to login/signup/onboarding
         if (pathname === "/login" || pathname === "/signup" || isOnboarding) {
           router.replace("/dashboard");
+        } else if (pathname.startsWith("/admin") && user.role !== "admin") {
+          router.replace("/dashboard");
         }
       }
     }
@@ -74,7 +79,12 @@ export function AuthGuard({ children }: { children: React.ReactNode }) {
   }
 
   // If authenticated but not onboarded and trying to access dashboard/protected routes
-  if (user && !user.onboarding?.completed && !isOnboarding && pathname !== "/") {
+  if (user && !user.onboarding?.completed && !isOnboarding && pathname !== "/" && !isPublic) {
+    return null;
+  }
+
+  // Admin route guard
+  if (user && pathname.startsWith("/admin") && user.role !== "admin") {
     return null;
   }
 

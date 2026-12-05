@@ -61,17 +61,17 @@ app = FastAPI(
     lifespan=lifespan
 )
 
-# CORS: restricted to the gateway origin only — no wildcard
+# Service-to-service auth: every route except /health, /ready requires a Bearer token
+app.add_middleware(InternalAuthMiddleware)
+
+# CORS: added last so it executes FIRST (Starlette LIFO) and handles preflight OPTIONS before auth
 app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.ALLOWED_ORIGINS,
     allow_credentials=True,
-    allow_methods=["GET", "POST", "PUT", "DELETE"],
-    allow_headers=["Authorization", "Content-Type"],
+    allow_methods=["GET", "POST", "PUT", "DELETE", "OPTIONS"],
+    allow_headers=["Authorization", "Content-Type", "X-User-Id", "X-User-Role", "X-Request-Id"],
 )
-
-# Service-to-service auth: every route except /health, /ready requires a Bearer token
-app.add_middleware(InternalAuthMiddleware)
 
 _METRICS = {"requests_total": 0, "errors_total": 0, "duration_ms_sum": 0.0}
 
@@ -122,12 +122,19 @@ async def health_check():
 @app.get("/ready", tags=["System"])
 async def readiness_check():
     from app.services.vector_store import vector_store
-    count = await vector_store.count_jobs()
-    return {
-        "status": "ready",
-        "indexed_jobs_count": count,
-        "database": "postgres_pgvector_connected"
-    }
+    try:
+        count = await vector_store.count_jobs()
+        return {
+            "status": "ready",
+            "indexed_jobs_count": count,
+            "database": "postgres_pgvector_connected"
+        }
+    except Exception as exc:
+        logger.warning("Readiness check failed: %s", exc)
+        return JSONResponse(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            content={"status": "not_ready", "database": "unavailable"},
+        )
 
 # Register API routers
 app.include_router(resumes_router, prefix=settings.API_V1_STR)

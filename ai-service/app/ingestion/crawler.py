@@ -363,8 +363,9 @@ class JobCrawlerService:
                         totals["embed_time_sec"] = round(totals["embed_time_sec"] + stats.get("embed_time_sec", 0.0), 3)
                         await session.commit()
 
-                    totals["closed"] = await self.mark_stale_and_closed(session, source)
-                    await session.commit()
+                    if totals["errors"] == 0:
+                        totals["closed"] = await self.mark_stale_and_closed(session, source)
+                        await session.commit()
 
             async with AsyncSessionLocal() as session:
                 await session.execute(
@@ -450,7 +451,7 @@ class JobCrawlerService:
                 "latest_eval_run": (
                     {
                         "id": str(latest_eval.id),
-                        "metrics": latest_eval.metrics,
+                        "metrics": latest_eval.summary_metrics,
                         "created_at": latest_eval.created_at.isoformat() if latest_eval.created_at else None,
                     }
                     if latest_eval
