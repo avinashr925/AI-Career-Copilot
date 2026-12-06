@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { apiFetch } from "@/lib/api";
+import { MarkdownRenderer } from "@/components/MarkdownRenderer";
 import {
   Briefcase,
   Search,
@@ -45,6 +46,8 @@ interface JobApplication {
 
 interface DiscoveredJob {
   job_id: string;
+  source?: string;
+  status?: "active" | "stale" | "closed" | "unknown" | string;
   company: string;
   title: string;
   description: string;
@@ -61,7 +64,10 @@ interface DiscoveredJob {
     period: string;
   };
   application_url?: string;
-  semantic_similarity?: number;
+  posted_date?: string | null;
+  last_verified_at?: string | null;
+  first_seen_at?: string | null;
+  semantic_similarity?: number | null;
 }
 
 interface RecommendedJobMatch {
@@ -74,9 +80,10 @@ interface RecommendedJobMatch {
     experience_compatibility: number;
     role_relevance: number;
   };
-  matched_required_skills: string[];
+  matched_skills?: string[];
+  matched_required_skills?: string[];
   missing_required_skills: string[];
-  matched_preferred_skills: string[];
+  matched_preferred_skills?: string[];
   missing_preferred_skills: string[];
   explanation: string;
   job: DiscoveredJob;
@@ -133,7 +140,7 @@ export default function JobsPage() {
   const trackedJobs = appsData?.data?.jobs || [];
 
   // 2. Fetch Personalized Recommendations
-  const { data: recsData, isLoading: recsLoading } = useQuery({
+  const { data: recsData, isLoading: recsLoading, isError: recsError, error: recsErrObj } = useQuery({
     queryKey: ["jobs-recommended"],
     queryFn: () =>
       apiFetch<{ success: boolean; data: { total: number; recommendations: RecommendedJobMatch[] } }>(
@@ -145,7 +152,7 @@ export default function JobsPage() {
   // 3. Search Query Mutation
   const searchMutation = useMutation({
     mutationFn: (body: any) =>
-      apiFetch<{ success: boolean; data: { total_matches: number; jobs: Array<{ job: DiscoveredJob; semantic_similarity: number }> } }>(
+      apiFetch<{ success: boolean; data: { total_matches: number; jobs: Array<{ job: DiscoveredJob; semantic_similarity?: number | null }> } }>(
         "/jobs/discovery/search",
         {
           method: "POST",
@@ -254,13 +261,19 @@ export default function JobsPage() {
   const jobsList: Array<{ job: DiscoveredJob; matchScore?: number; recMatch?: RecommendedJobMatch }> = isSearchActive
     ? (searchMutation.data?.data?.jobs || []).map((item) => ({
         job: item.job,
-        matchScore: Math.round((item.semantic_similarity || 0.85) * 100),
+        matchScore:
+          typeof item.semantic_similarity === "number"
+            ? Math.round(item.semantic_similarity * 100)
+            : undefined,
       }))
     : recommendations.map((rec) => ({
         job: rec.job,
         matchScore: rec.match_score,
         recMatch: rec,
       }));
+  const totalMatches = isSearchActive
+    ? searchMutation.data?.data?.total_matches ?? jobsList.length
+    : recsData?.data?.total ?? jobsList.length;
 
   // Active selected job for split-pane inspection
   const effectiveSelectedId = selectedJobId || (jobsList.length > 0 ? jobsList[0].job.job_id : null);
@@ -392,79 +405,141 @@ export default function JobsPage() {
             <div className="lg:col-span-5 space-y-3 max-h-[calc(100vh-14rem)] overflow-y-auto pr-1">
               <div className="flex items-center justify-between text-xs text-slate-500 dark:text-gray-400 px-1 pb-1">
                 <span className="font-semibold text-slate-700 dark:text-gray-300">
-                  {jobsList.length} opportunities available
+                  {totalMatches} opportunities indexed
                 </span>
                 <span>{isSearchActive ? "Semantic Search Mode" : "Personalized Hybrid Match"}</span>
               </div>
 
-              {jobsList.length > 0 ? (
-                jobsList.map(({ job, matchScore, recMatch }) => {
-                  const isSelected = activeSelected?.job.job_id === job.job_id;
-                  return (
-                    <div
-                      key={job.job_id}
-                      onClick={() => setSelectedJobId(job.job_id)}
-                      className={`p-4 rounded-2xl glass-card cursor-pointer border transition-all space-y-2.5 ${
-                        isSelected
-                          ? "border-indigo-500 ring-2 ring-indigo-500/20 bg-indigo-50/20 dark:bg-indigo-950/20"
-                          : "border-slate-200 dark:border-gray-800 hover:border-slate-300 dark:hover:border-gray-700"
-                      }`}
-                    >
-                      <div className="flex items-start justify-between gap-2">
-                        <div>
-                          <div className="flex items-center gap-2 text-xs">
-                            <span className="font-bold text-slate-700 dark:text-gray-300">{job.company}</span>
-                            <span className="text-slate-300 dark:text-gray-600">•</span>
-                            <span className="text-slate-500 dark:text-gray-400 truncate max-w-[130px]">{job.location}</span>
+              {(recsError || searchMutation.isError) && (
+                <div className="p-3.5 rounded-xl bg-rose-50 dark:bg-red-950/40 border border-rose-200 dark:border-red-800 text-rose-800 dark:text-red-300 text-xs flex items-center gap-2">
+                  <AlertCircle className="w-4 h-4 shrink-0" />
+                  <span>
+                    {(searchMutation.error as any)?.message ||
+                      (recsErrObj as any)?.message ||
+                      "Failed to load live job index."}
+                  </span>
+                </div>
+              )}
+
+              {recsLoading || searchMutation.isPending ? (
+                <div className="p-8 rounded-2xl glass-card flex items-center justify-center gap-2 text-xs text-slate-500">
+                  <Loader2 className="w-4 h-4 animate-spin text-indigo-500" />
+                  <span>Querying live job index...</span>
+                </div>
+              ) : jobsList.length > 0 ? (
+                <>
+                  {jobsList.map(({ job, matchScore }) => {
+                    const isSelected = activeSelected?.job.job_id === job.job_id;
+                    const jobStatus = (job.status || "unknown").toLowerCase();
+                    return (
+                      <div
+                        key={job.job_id}
+                        onClick={() => setSelectedJobId(job.job_id)}
+                        className={`p-4 rounded-2xl glass-card cursor-pointer border transition-all space-y-2.5 ${
+                          isSelected
+                            ? "border-indigo-500 ring-2 ring-indigo-500/20 bg-indigo-50/20 dark:bg-indigo-950/20"
+                            : "border-slate-200 dark:border-gray-800 hover:border-slate-300 dark:hover:border-gray-700"
+                        }`}
+                      >
+                        <div className="flex items-start justify-between gap-2">
+                          <div>
+                            <div className="flex items-center gap-2 text-xs">
+                              <span className="font-bold text-slate-700 dark:text-gray-300">{job.company}</span>
+                              <span className="text-slate-300 dark:text-gray-600">•</span>
+                              <span className="text-slate-500 dark:text-gray-400 truncate max-w-[130px]">{job.location}</span>
+                            </div>
+                            <h3 className="text-sm font-bold text-slate-900 dark:text-white mt-0.5 leading-snug">
+                              {job.title}
+                            </h3>
                           </div>
-                          <h3 className="text-sm font-bold text-slate-900 dark:text-white mt-0.5 leading-snug">
-                            {job.title}
-                          </h3>
+
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            <span
+                              className={`px-1.5 py-0.5 rounded text-[10px] font-semibold uppercase ${
+                                jobStatus === "active"
+                                  ? "bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300"
+                                  : jobStatus === "stale"
+                                    ? "bg-amber-50 dark:bg-amber-950/60 text-amber-700 dark:text-amber-300"
+                                    : "bg-slate-100 dark:bg-gray-800 text-slate-500 dark:text-gray-400"
+                              }`}
+                            >
+                              {jobStatus === "active" ? "Live" : jobStatus}
+                            </span>
+                            {matchScore !== undefined && (
+                              <span
+                                className={`px-2 py-0.5 rounded-full text-xs font-bold ${
+                                  matchScore >= 80
+                                    ? "bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800"
+                                    : "bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800"
+                                }`}
+                              >
+                                {matchScore}%
+                              </span>
+                            )}
+                          </div>
                         </div>
 
-                        {matchScore !== undefined && (
-                          <span
-                            className={`px-2 py-0.5 rounded-full text-xs font-bold shrink-0 ${
-                              matchScore >= 80
-                                ? "bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800"
-                                : "bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800"
-                            }`}
-                          >
-                            {matchScore}%
-                          </span>
-                        )}
-                      </div>
+                        {/* Required skills chips */}
+                        <div className="flex flex-wrap gap-1">
+                          {(job.required_skills || []).slice(0, 3).map((sk) => (
+                            <span
+                              key={sk}
+                              className="px-2 py-0.5 rounded bg-slate-100 dark:bg-gray-800 text-[10px] text-slate-600 dark:text-gray-300 border border-slate-200 dark:border-gray-700"
+                            >
+                              {sk}
+                            </span>
+                          ))}
+                          {(job.required_skills || []).length > 3 && (
+                            <span className="px-1.5 py-0.5 text-[10px] text-slate-400">
+                              +{job.required_skills.length - 3}
+                            </span>
+                          )}
+                        </div>
 
-                      {/* Required skills chips */}
-                      <div className="flex flex-wrap gap-1">
-                        {(job.required_skills || []).slice(0, 3).map((sk) => (
-                          <span
-                            key={sk}
-                            className="px-2 py-0.5 rounded bg-slate-100 dark:bg-gray-800 text-[10px] text-slate-600 dark:text-gray-300 border border-slate-200 dark:border-gray-700"
-                          >
-                            {sk}
+                        <div className="flex items-center justify-between text-[11px] text-slate-500 dark:text-gray-400 pt-1 border-t border-slate-100 dark:border-gray-800/60">
+                          <span>
+                            {job.source || "feed"} • {job.workplace_type || "Remote"} • {job.posted_date || "Date N/A"}
                           </span>
-                        ))}
-                        {(job.required_skills || []).length > 3 && (
-                          <span className="px-1.5 py-0.5 text-[10px] text-slate-400">
-                            +{job.required_skills.length - 3}
+                          <span className="font-semibold text-indigo-600 dark:text-indigo-400 flex items-center gap-0.5">
+                            Inspect <ChevronRight className="w-3 h-3" />
                           </span>
-                        )}
+                        </div>
                       </div>
+                    );
+                  })}
 
-                      <div className="flex items-center justify-between text-[11px] text-slate-500 dark:text-gray-400 pt-1 border-t border-slate-100 dark:border-gray-800/60">
-                        <span>{job.workplace_type || "Remote"} • {job.experience_level || "Full-time"}</span>
-                        <span className="font-semibold text-indigo-600 dark:text-indigo-400 flex items-center gap-0.5">
-                          Inspect <ChevronRight className="w-3 h-3" />
-                        </span>
-                      </div>
+                  {(page > 1 || totalMatches > page * 25) && (
+                    <div className="flex items-center justify-between pt-2 text-xs">
+                      <button
+                        type="button"
+                        disabled={page <= 1 || searchMutation.isPending}
+                        onClick={() => handleSearch(page - 1)}
+                        className="px-3 py-1.5 rounded-lg border border-slate-200 dark:border-gray-800 disabled:opacity-40"
+                      >
+                        Previous
+                      </button>
+                      <span className="text-slate-500">Page {page}</span>
+                      <button
+                        type="button"
+                        disabled={page * 25 >= totalMatches || searchMutation.isPending}
+                        onClick={() => handleSearch(page + 1)}
+                        className="px-3 py-1.5 rounded-lg border border-slate-200 dark:border-gray-800 disabled:opacity-40"
+                      >
+                        Next
+                      </button>
                     </div>
-                  );
-                })
+                  )}
+                </>
               ) : (
                 <div className="p-8 rounded-2xl glass-card text-center space-y-2">
-                  <p className="text-sm font-bold text-slate-900 dark:text-white">No jobs matched your query</p>
-                  <p className="text-xs text-slate-500 dark:text-gray-400">Try adjusting your keyword search or filters.</p>
+                  <p className="text-sm font-bold text-slate-900 dark:text-white">
+                    {isSearchActive ? "No jobs matched your query" : "No live jobs indexed yet"}
+                  </p>
+                  <p className="text-xs text-slate-500 dark:text-gray-400">
+                    {isSearchActive
+                      ? "Try adjusting your keyword search or filters."
+                      : "Trigger live ingestion from the Admin Crawl Health panel to populate jobs from real ATS feeds."}
+                  </p>
                 </div>
               )}
             </div>
@@ -496,16 +571,33 @@ export default function JobsPage() {
                           </span>
                           <span className="flex items-center gap-1 font-semibold text-emerald-600 dark:text-emerald-400">
                             <DollarSign className="w-3.5 h-3.5" />
-                            {activeSelected.job.salary
-                              ? `${activeSelected.job.salary.currency} ${activeSelected.job.salary.min_amount} - ${activeSelected.job.salary.max_amount} / ${activeSelected.job.salary.period}`
-                              : "Competitive Tech Band"}
+                            {activeSelected.job.salary &&
+                            (activeSelected.job.salary.min_amount != null || activeSelected.job.salary.max_amount != null)
+                              ? `${activeSelected.job.salary.currency} ${activeSelected.job.salary.min_amount ?? ""} - ${activeSelected.job.salary.max_amount ?? ""} / ${activeSelected.job.salary.period}`
+                              : "Salary not disclosed"}
+                          </span>
+                        </div>
+                        <div className="flex flex-wrap items-center gap-3 mt-2 text-[11px] text-slate-500 dark:text-gray-400">
+                          <span>Source: <strong>{activeSelected.job.source || "unknown"}</strong></span>
+                          <span>•</span>
+                          <span>Posted: {activeSelected.job.posted_date || "Unavailable"}</span>
+                          <span>•</span>
+                          <span>
+                            Verified:{" "}
+                            {activeSelected.job.last_verified_at
+                              ? new Date(activeSelected.job.last_verified_at).toLocaleDateString()
+                              : "Unavailable"}
+                          </span>
+                          <span>•</span>
+                          <span className="uppercase font-semibold">
+                            Status: {activeSelected.job.status || "unknown"}
                           </span>
                         </div>
                       </div>
 
                       {/* Primary Actions */}
                       <div className="flex flex-wrap items-center gap-2">
-                        {activeSelected.job.application_url && (
+                        {activeSelected.job.application_url ? (
                           <a
                             href={activeSelected.job.application_url}
                             target="_blank"
@@ -514,6 +606,10 @@ export default function JobsPage() {
                           >
                             Apply Directly <ExternalLink className="w-3.5 h-3.5" />
                           </a>
+                        ) : (
+                          <span className="px-3 py-2 rounded-xl border border-slate-200 dark:border-gray-700 text-[11px] text-slate-400">
+                            Application link unavailable
+                          </span>
                         )}
                         <button
                           type="button"
@@ -543,7 +639,9 @@ export default function JobsPage() {
                             <X className="w-3.5 h-3.5 text-slate-500" />
                           </button>
                         </div>
-                        <p className="text-slate-700 dark:text-gray-200 whitespace-pre-line leading-relaxed">{coverNote}</p>
+                        <div className="text-slate-700 dark:text-gray-200">
+                          <MarkdownRenderer content={coverNote} />
+                        </div>
                       </div>
                     )}
                   </div>
@@ -594,11 +692,23 @@ export default function JobsPage() {
                     {/* Matched Skills */}
                     <div className="p-4 rounded-xl border border-slate-200 dark:border-gray-800 bg-slate-50 dark:bg-gray-900/40 space-y-2">
                       <span className="text-xs font-bold text-emerald-600 dark:text-emerald-400 flex items-center gap-1.5">
-                        <CheckCircle2 className="w-4 h-4" /> Matched Skills (
-                        {activeSelected.recMatch?.matched_required_skills?.length ?? (activeSelected.job.required_skills || []).length})
+                        <CheckCircle2 className="w-4 h-4" />{" "}
+                        {activeSelected.recMatch ? "Matched Required Skills" : "Required Skills"} (
+                        {(
+                          activeSelected.recMatch?.matched_skills ??
+                          activeSelected.recMatch?.matched_required_skills ??
+                          activeSelected.job.required_skills ??
+                          []
+                        ).length}
+                        )
                       </span>
                       <div className="flex flex-wrap gap-1 pt-1">
-                        {(activeSelected.recMatch?.matched_required_skills ?? activeSelected.job.required_skills ?? []).map((sk) => (
+                        {(
+                          activeSelected.recMatch?.matched_skills ??
+                          activeSelected.recMatch?.matched_required_skills ??
+                          activeSelected.job.required_skills ??
+                          []
+                        ).map((sk) => (
                           <span
                             key={sk}
                             className="px-2 py-0.5 rounded-md bg-emerald-50 dark:bg-emerald-950/60 border border-emerald-200 dark:border-emerald-800 text-emerald-700 dark:text-emerald-300 text-[11px] font-medium"
@@ -609,23 +719,37 @@ export default function JobsPage() {
                       </div>
                     </div>
 
-                    {/* Missing Skills */}
+                    {/* Missing Required Skills */}
                     <div className="p-4 rounded-xl border border-slate-200 dark:border-gray-800 bg-slate-50 dark:bg-gray-900/40 space-y-2">
                       <span className="text-xs font-bold text-rose-600 dark:text-rose-400 flex items-center gap-1.5">
-                        <AlertCircle className="w-4 h-4" /> Missing Critical Skills
+                        <AlertCircle className="w-4 h-4" />{" "}
+                        {activeSelected.recMatch ? "Missing Required Skills" : "Preferred Skills"}
                       </span>
                       <div className="flex flex-wrap gap-1 pt-1">
-                        {(activeSelected.recMatch?.missing_required_skills ?? activeSelected.job.preferred_skills ?? []).length > 0 ? (
-                          (activeSelected.recMatch?.missing_required_skills ?? activeSelected.job.preferred_skills ?? []).map((sk) => (
+                        {activeSelected.recMatch ? (
+                          activeSelected.recMatch.missing_required_skills.length > 0 ? (
+                            activeSelected.recMatch.missing_required_skills.map((sk) => (
+                              <span
+                                key={sk}
+                                className="px-2 py-0.5 rounded-md bg-rose-50 dark:bg-rose-950/60 border border-rose-200 dark:border-rose-800 text-rose-700 dark:text-rose-300 text-[11px] font-medium"
+                              >
+                                + {sk}
+                              </span>
+                            ))
+                          ) : (
+                            <span className="text-[11px] text-slate-400">All required qualifications satisfied!</span>
+                          )
+                        ) : (activeSelected.job.preferred_skills || []).length > 0 ? (
+                          activeSelected.job.preferred_skills.map((sk) => (
                             <span
                               key={sk}
-                              className="px-2 py-0.5 rounded-md bg-rose-50 dark:bg-rose-950/60 border border-rose-200 dark:border-rose-800 text-rose-700 dark:text-rose-300 text-[11px] font-medium"
+                              className="px-2 py-0.5 rounded-md bg-slate-100 dark:bg-gray-800 border border-slate-200 dark:border-gray-700 text-slate-600 dark:text-gray-300 text-[11px] font-medium"
                             >
-                              + {sk}
+                              {sk}
                             </span>
                           ))
                         ) : (
-                          <span className="text-[11px] text-slate-400">All required qualifications satisfied!</span>
+                          <span className="text-[11px] text-slate-400">None listed</span>
                         )}
                       </div>
                     </div>

@@ -30,6 +30,10 @@ class Settings(BaseSettings):
 
     # LLM configuration
     LLM_PROVIDER: str = "auto"
+    LLM_MODEL: Optional[str] = None
+    OPENAI_MODEL: str = "gpt-4o-mini"
+    ANTHROPIC_MODEL: str = "claude-3-5-haiku-20241022"
+    GEMINI_MODEL: str = "gemini-3.5-flash-lite"
     OPENAI_API_KEY: Optional[str] = None
     GEMINI_API_KEY: Optional[str] = None
     ANTHROPIC_API_KEY: Optional[str] = None

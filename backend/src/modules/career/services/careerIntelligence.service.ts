@@ -4,6 +4,7 @@ import { Resume } from "@modules/resume/models/Resume.model";
 import { InterviewSession } from "@modules/interview/models/InterviewSession.model";
 import { CareerRoadmapProgress } from "../models/CareerRoadmap.model";
 import { aiClientService } from "@modules/ai/aiClient.service";
+import { githubParserService } from "@modules/github/services/githubParser.service";
 
 const COMPANY_REQUIRED_SKILLS: Record<string, string[]> = {
   OpenAI: ["Python", "PyTorch", "LLMs", "RAG", "Distributed Systems", "FastAPI", "Docker", "FAISS"],
@@ -113,7 +114,18 @@ export const careerIntelligenceService = {
     const mandatoryMatched = roleCfg.mandatory.filter((req) => lowerSkills.has(req.toLowerCase())).length;
     const skillScore = Math.round((mandatoryMatched / Math.max(1, roleCfg.mandatory.length)) * 100);
 
-    const githubScore = user?.onboarding?.githubUsername ? 75 : 0;
+    let githubScore = 0;
+    const ghHandle = user?.onboarding?.githubUsername?.trim();
+    if (ghHandle && process.env.NODE_ENV !== "test") {
+      try {
+        const gh = await githubParserService.syncAndAnalyzeProfile(ghHandle);
+        if (gh.connectionStatus === "connected") {
+          githubScore = gh.recruiterImpactScore;
+        }
+      } catch {
+        githubScore = 0;
+      }
+    }
 
     const completedSessions = await InterviewSession.find({ userId, status: "completed" }).lean();
     let interviewReadinessScore = 0;
@@ -225,7 +237,9 @@ export const careerIntelligenceService = {
       targetRole,
       dataSource,
       existingSkills,
+      matchedSkills: existingSkills,
       missingMandatorySkills,
+      missingSkills: missingMandatorySkills,
       missingPreferredSkills,
       learningPriorities,
       targetCompanies,

@@ -2,6 +2,7 @@ import { Request, Response } from "express";
 import { aiClientService } from "@modules/ai/aiClient.service";
 import { resumeService } from "@modules/resume/resume.service";
 import { User } from "@modules/auth/models/User.model";
+import { computeExperienceYears } from "@utils/experienceDuration";
 import { logger } from "@utils/logger";
 
 function mapExperienceLevel(level?: string): string {
@@ -33,31 +34,34 @@ async function buildCandidateProfile(userId: string): Promise<any> {
       ])
     );
     return {
-      contact: resume.parsedSections.contactInfo || { name: user?.name || "Candidate", email: user?.email },
+      contact: resume.parsedSections.contactInfo || { name: user?.name || undefined, email: user?.email },
       summary: resume.parsedSections.summary || onboarding?.careerGoals || "",
       skills: mergedSkills.map((s) => ({ raw_name: s, canonical_name: s, category: "Technical" })),
       experience: (resume.parsedSections.experience || []).map((e: any) => ({
         title: e.title,
         company: e.company,
+        location: e.location,
         start_date: e.startDate,
         end_date: e.endDate,
-        is_current: false,
+        is_current: /present|current/i.test(e.endDate || ""),
         responsibilities: e.description || [],
+        achievements: e.achievements || [],
         technologies_used: [],
         quantified_impact: [],
       })),
       education: (resume.parsedSections.education || []).map((ed: any) => ({
         degree: ed.degree,
         institution: ed.institution,
-        graduation_year: ed.year,
+        branch: ed.branch,
+        start_year: ed.startYear,
+        graduation_year: ed.graduationYear || ed.year,
         gpa: ed.gpa,
+        relevant_coursework: ed.relevantCoursework || [],
       })),
       projects: resume.parsedSections.projects || [],
       preferred_roles: preferredRoles,
       experience_level: mapExperienceLevel(onboarding?.experienceLevel),
-      years_of_experience: (resume.parsedSections.experience || []).length > 0
-        ? Math.max(0.5, (resume.parsedSections.experience || []).length * 1.0)
-        : 0.0,
+      years_of_experience: computeExperienceYears(resume.parsedSections.experience || []),
       preferred_locations: onboarding?.preferredLocations || [],
       workplace_preference: onboarding?.workModePreference || "any",
       job_type_preference: onboarding?.jobTypePreference || "both",

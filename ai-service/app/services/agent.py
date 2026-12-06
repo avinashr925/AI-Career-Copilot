@@ -26,7 +26,8 @@ from app.services.agent_tools import (
     delimit_untrusted,
     get_llm_tool_definitions,
 )
-from app.services.llm_client import LLMNotConfiguredError, llm_client, redact_pii
+from app.services.llm_client import LLMNotConfiguredError, LLMProviderError, llm_client, redact_pii
+from app.services.agent_sessions import agent_session_service
 from app.services.memory import memory_service
 
 logger = logging.getLogger(__name__)
@@ -140,25 +141,48 @@ class LLMAgentOrchestrator:
         system_prompt = load_system_prompt()
         tool_defs = get_llm_tool_definitions()
 
+        # Load persisted session history if session_id was supplied without explicit history
+        effective_request = request
+        if request.session_id and not request.conversation_history:
+            try:
+                sess_data = await agent_session_service.get_session_messages(candidate_id, request.session_id)
+                if sess_data and sess_data.get("messages"):
+                    from app.models.agent import AgentMessage
+                    loaded_hist = [
+                        AgentMessage(role=m["role"], content=m["content"])
+                        for m in sess_data["messages"]
+                        if m.get("role") in ("user", "assistant")
+                    ]
+                    effective_request = request.model_copy(update={"conversation_history": loaded_hist})
+            except Exception as exc:
+                logger.debug("Could not load prior session history: %s", exc)
+
         try:
             recalled = await memory_service.recall_memories(candidate_id, request.message, top_k=4)
         except Exception:
             recalled = []
 
-        messages = self._build_initial_messages(request, recalled)
+        messages = self._build_initial_messages(effective_request, recalled)
         seen_signatures: set[str] = set()
         total_tokens = 0
         tool_call_count = 0
         iterations = 0
         start_time = time.monotonic()
+        final_assistant_chunks: List[str] = []
+        recorded_tool_calls: List[Dict[str, Any]] = []
+        persisted_session_id: Optional[str] = request.session_id
 
         try:
             for iteration in range(1, MAX_ITERATIONS + 1):
                 if time.monotonic() - start_time > WALL_CLOCK_TIMEOUT_SEC:
-                    yield _sse("token", {"text": "\n\nI could not complete this within the time limit."})
+                    timeout_msg = "\n\nI could not complete this within the time limit."
+                    final_assistant_chunks.append(timeout_msg)
+                    yield _sse("token", {"text": timeout_msg})
                     break
                 if total_tokens >= MAX_SESSION_TOKENS:
-                    yield _sse("token", {"text": "\n\nSession token budget reached."})
+                    budget_msg = "\n\nSession token budget reached."
+                    final_assistant_chunks.append(budget_msg)
+                    yield _sse("token", {"text": budget_msg})
                     break
 
                 iterations = iteration
@@ -173,6 +197,7 @@ class LLMAgentOrchestrator:
                 ):
                     if ev.kind == "text_delta" and ev.text:
                         text_buffer.append(ev.text)
+                        final_assistant_chunks.append(ev.text)
                         yield _sse("token", {"text": ev.text})
                     elif ev.kind == "tool_call" and ev.tool_call is not None:
                         pending_calls.append(ev.tool_call)
@@ -180,7 +205,6 @@ class LLMAgentOrchestrator:
                         total_tokens += ev.token_in + ev.token_out
 
                 if not pending_calls:
-                    # Emit any collected citations before done
                     for cit in executor.citations:
                         yield _sse("citation", cit)
                     break
@@ -189,7 +213,9 @@ class LLMAgentOrchestrator:
 
                 for tc in pending_calls:
                     if tool_call_count >= MAX_TOOL_CALLS:
-                        yield _sse("token", {"text": "\n\nTool call budget reached; summarizing findings."})
+                        b_msg = "\n\nTool call budget reached; summarizing findings."
+                        final_assistant_chunks.append(b_msg)
+                        yield _sse("token", {"text": b_msg})
                         break
 
                     sig = _call_signature(tc.name, tc.arguments)
@@ -207,6 +233,13 @@ class LLMAgentOrchestrator:
                     t0 = time.monotonic()
                     result = await executor.execute(tc.name, tc.arguments)
                     latency_ms = int((time.monotonic() - t0) * 1000)
+                    recorded_tool_calls.append({
+                        "name": tc.name,
+                        "args": tc.arguments,
+                        "result": result,
+                        "latency_ms": latency_ms,
+                        "error": result.get("error") if isinstance(result, dict) else None,
+                    })
 
                     preview = json.dumps(result)[:240]
                     yield _sse("tool_end", {"name": tc.name, "args": tc.arguments, "preview": preview, "latency_ms": latency_ms})
@@ -214,10 +247,26 @@ class LLMAgentOrchestrator:
                     if result.get("confirm_required"):
                         yield _sse("confirm_required", result)
                         confirm_msg = result.get("message") or "Please confirm this action before I proceed."
+                        final_assistant_chunks.append(f"\n\n{confirm_msg}")
                         yield _sse("token", {"text": f"\n\n{confirm_msg}"})
                         for cit in executor.citations:
                             yield _sse("citation", cit)
+                        assistant_full = "".join(final_assistant_chunks).strip()
+                        if assistant_full and not candidate_id.startswith("ephemeral_"):
+                            try:
+                                persisted_session_id = await agent_session_service.ensure_and_append_turn(
+                                    user_ref=candidate_id,
+                                    session_id=persisted_session_id,
+                                    user_message=request.message,
+                                    assistant_message=assistant_full,
+                                    citations=executor.citations,
+                                    tool_calls=recorded_tool_calls,
+                                    prompt_version=PROMPT_VERSION,
+                                )
+                            except Exception as exc:
+                                logger.debug("Skipping agent session persistence (DB unavailable): %s", exc)
                         yield _sse("done", {
+                            "session_id": persisted_session_id,
                             "tokens_used": total_tokens,
                             "iteration_count": iterations,
                             "prompt_version": PROMPT_VERSION,
@@ -232,15 +281,36 @@ class LLMAgentOrchestrator:
                     })
 
             else:
-                yield _sse("token", {"text": "\n\nI could not complete this within the maximum iteration budget."})
+                cap_msg = "\n\nI could not complete this within the maximum iteration budget."
+                final_assistant_chunks.append(cap_msg)
+                yield _sse("token", {"text": cap_msg})
 
         except LLMNotConfiguredError as exc:
             yield _sse("error", {"message": str(exc), "code": "LLM_NOT_CONFIGURED"})
+        except LLMProviderError as exc:
+            logger.warning("Agent LLM provider error: %s", redact_pii(str(exc)))
+            yield _sse("error", {"message": f"LLM provider unavailable: {redact_pii(str(exc))}", "code": "LLM_PROVIDER_ERROR"})
         except Exception as exc:
             logger.error("Agent stream error: %s", redact_pii(str(exc)), exc_info=True)
             yield _sse("error", {"message": "Agent encountered an error while processing your request.", "code": "AGENT_ERROR"})
 
+        assistant_full = "".join(final_assistant_chunks).strip()
+        if assistant_full and not candidate_id.startswith("ephemeral_"):
+            try:
+                persisted_session_id = await agent_session_service.ensure_and_append_turn(
+                    user_ref=candidate_id,
+                    session_id=persisted_session_id,
+                    user_message=request.message,
+                    assistant_message=assistant_full,
+                    citations=executor.citations,
+                    tool_calls=recorded_tool_calls,
+                    prompt_version=PROMPT_VERSION,
+                )
+            except Exception as exc:
+                logger.debug("Skipping agent session persistence (DB unavailable): %s", exc)
+
         yield _sse("done", {
+            "session_id": persisted_session_id,
             "tokens_used": total_tokens,
             "iteration_count": iterations,
             "prompt_version": PROMPT_VERSION,
@@ -270,12 +340,27 @@ class LLMAgentOrchestrator:
         system_prompt = load_system_prompt()
         tool_defs = get_llm_tool_definitions()
 
+        effective_request = request
+        if request.session_id and not request.conversation_history:
+            try:
+                sess_data = await agent_session_service.get_session_messages(candidate_id, request.session_id)
+                if sess_data and sess_data.get("messages"):
+                    from app.models.agent import AgentMessage
+                    loaded_hist = [
+                        AgentMessage(role=m["role"], content=m["content"])
+                        for m in sess_data["messages"]
+                        if m.get("role") in ("user", "assistant")
+                    ]
+                    effective_request = request.model_copy(update={"conversation_history": loaded_hist})
+            except Exception as exc:
+                logger.debug("Could not load prior session history: %s", exc)
+
         try:
             recalled = await memory_service.recall_memories(candidate_id, request.message, top_k=4)
         except Exception:
             recalled = []
 
-        messages = self._build_initial_messages(request, recalled)
+        messages = self._build_initial_messages(effective_request, recalled)
         seen_signatures: set[str] = set()
         tools_executed: List[ToolResult] = []
         pending_confirmations: List[Dict[str, Any]] = []
@@ -283,6 +368,7 @@ class LLMAgentOrchestrator:
         iterations = 0
         final_text = ""
         start_time = time.monotonic()
+        recorded_tool_calls: List[Dict[str, Any]] = []
 
         for iteration in range(1, MAX_ITERATIONS + 1):
             remaining = WALL_CLOCK_TIMEOUT_SEC - (time.monotonic() - start_time)
@@ -304,6 +390,9 @@ class LLMAgentOrchestrator:
             except asyncio.TimeoutError:
                 final_text = final_text or "I could not complete this within the execution time limit."
                 break
+            except (LLMNotConfiguredError, LLMProviderError) as exc:
+                final_text = f"LLM provider unavailable: {redact_pii(str(exc))}"
+                break
             total_tokens += resp.token_in + resp.token_out
 
             if not resp.tool_calls:
@@ -324,7 +413,15 @@ class LLMAgentOrchestrator:
                     continue
                 seen_signatures.add(sig)
 
+                t_tc = time.monotonic()
                 result = await executor.execute(tc.name, tc.arguments)
+                recorded_tool_calls.append({
+                    "name": tc.name,
+                    "args": tc.arguments,
+                    "result": result,
+                    "latency_ms": int((time.monotonic() - t_tc) * 1000),
+                    "error": result.get("error") if isinstance(result, dict) else None,
+                })
                 tools_executed.append(
                     ToolResult(
                         tool_name=tc.name,
@@ -346,8 +443,24 @@ class LLMAgentOrchestrator:
             if not final_text:
                 final_text = "I could not complete this within the maximum iteration budget."
 
+        persisted_session_id = request.session_id
+        if final_text and not candidate_id.startswith("ephemeral_"):
+            try:
+                persisted_session_id = await agent_session_service.ensure_and_append_turn(
+                    user_ref=candidate_id,
+                    session_id=persisted_session_id,
+                    user_message=request.message,
+                    assistant_message=final_text,
+                    citations=executor.citations,
+                    tool_calls=recorded_tool_calls,
+                    prompt_version=PROMPT_VERSION,
+                )
+            except Exception as exc:
+                logger.debug("Skipping agent session persistence (DB unavailable): %s", exc)
+
         references = [{"job_id": jid} for jid in sorted(executor.retrieved_job_ids)]
         return AgentChatResponse(
+            session_id=persisted_session_id,
             response=final_text,
             tools_executed=tools_executed,
             suggested_actions=[],

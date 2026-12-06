@@ -657,15 +657,17 @@ export default function ProfilePage() {
             <FileText className="w-4 h-4 text-indigo-500" /> Active Resume File
           </h3>
 
-          {user?.onboarding?.resume ? (
+          {(user?.onboarding?.resumeFile || user?.onboarding?.resume) ? (
             <div className="p-4 rounded-xl bg-slate-50 dark:bg-gray-950 border border-slate-200 dark:border-gray-800 flex items-center justify-between gap-4">
               <div className="flex items-center gap-3">
                 <FileText className="w-8 h-8 text-indigo-500" />
                 <div>
-                  <p className="font-bold text-slate-900 dark:text-white text-xs">{user.onboarding.resume.originalName}</p>
+                  <p className="font-bold text-slate-900 dark:text-white text-xs">
+                    {(user.onboarding.resumeFile || user.onboarding.resume).originalName}
+                  </p>
                   <p className="text-[10px] text-slate-500 dark:text-gray-400 mt-0.5">
-                    {(user.onboarding.resume.size / 1024).toFixed(1)} KB • Uploaded{" "}
-                    {new Date(user.onboarding.resume.uploadedAt).toLocaleDateString()}
+                    {((user.onboarding.resumeFile || user.onboarding.resume).size / 1024).toFixed(1)} KB • Uploaded{" "}
+                    {new Date((user.onboarding.resumeFile || user.onboarding.resume).uploadedAt).toLocaleDateString()}
                   </p>
                 </div>
               </div>

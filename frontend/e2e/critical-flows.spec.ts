@@ -10,6 +10,8 @@ test.describe("AI Career Copilot Critical Flows", () => {
 
     await page.goto("/status");
     await expect(page.getByRole("heading", { name: /System Status/i })).toBeVisible();
+    await expect(page.getByText(/Backend & MongoDB/i)).toBeVisible();
+    await expect(page.getByText(/LLM Provider Mode/i)).toBeVisible();
 
     await page.goto("/privacy");
     await expect(page.getByRole("heading", { name: /Data Privacy & Account Deletion/i })).toBeVisible();
@@ -83,8 +85,28 @@ test.describe("AI Career Copilot Critical Flows", () => {
     await page.goto("/resumes");
     await expect(page.getByText("e2e_resume.txt")).toBeVisible({ timeout: 10000 });
 
-    // 6. Navigate to Jobs Tracker tab -> add & delete tracked application
+    // 6. Navigate to Copilot -> test Markdown rendering (no literal **) & Resume RAG abstention
+    await page.goto("/copilot");
+    const chatInput = page.getByPlaceholder(/Ask the agent/i);
+    await chatInput.fill("Give me a career summary table");
+    await page.locator("form button[type='submit'], button:has(svg.lucide-send)").first().click();
+    // Wait for rendered bold/table output from MarkdownRenderer (and assert raw ** never leaks)
+    await expect(page.locator(".cc-markdown strong").first()).toBeVisible({ timeout: 15000 });
+    await expect(page.locator(".cc-markdown")).not.toContainText("**");
+
+    // Switch to Resume RAG mode -> query resume & test abstention
+    await page.getByRole("button", { name: /Resume RAG/i }).click();
+    await page.getByPlaceholder(/Ask questions about your indexed resume/i).fill("What programming skills are in my resume?");
+    await page.locator("button:has(svg.lucide-send)").first().click();
+    await expect(page.getByText(/Python|TypeScript/i).first()).toBeVisible({ timeout: 15000 });
+
+    await page.getByPlaceholder(/Ask questions about your indexed resume/i).fill("What is my driver's license number?");
+    await page.locator("button:has(svg.lucide-send)").first().click();
+    await expect(page.getByText(/Not found in your resume/i).first()).toBeVisible({ timeout: 15000 });
+
+    // 7. Navigate to Jobs Discovery & Tracker tab -> verify no fake salary band & add tracked application
     await page.goto("/jobs");
+    await expect(page.getByText("Competitive Tech Band")).toHaveCount(0);
     await page.getByRole("button", { name: /Application Kanban/i }).click();
     await page.getByRole("button", { name: /Add Application/i }).click();
     await page.getByPlaceholder("e.g. Stripe").fill("Acme Systems");
@@ -92,13 +114,16 @@ test.describe("AI Career Copilot Critical Flows", () => {
     await page.getByRole("button", { name: /Add to Pipeline/i }).click();
     await expect(page.getByText("Acme Systems", { exact: true })).toBeVisible({ timeout: 10000 });
 
-    // 7. Navigate to Interview page -> start HR mock session
+    // 8. Navigate to GitHub & Interview pages
+    await page.goto("/github");
+    await expect(page.getByRole("heading", { name: /GitHub Intelligence/i })).toBeVisible();
+
     await page.goto("/interview");
     await page.getByRole("button", { name: /HR & Culture Fit/i }).click();
     await page.getByRole("button", { name: /Start Interactive Mock Session/i }).click();
     await expect(page.getByText(/Question 1 of/i)).toBeVisible({ timeout: 10000 });
 
-    // 8. Delete account cleanly via /privacy GDPR deletion UI
+    // 9. Delete account cleanly via /privacy GDPR deletion UI
     await page.goto("/privacy");
     await page.getByPlaceholder("Type DELETE to confirm").fill("DELETE");
     await page.getByRole("button", { name: /Delete Everything/i }).click();

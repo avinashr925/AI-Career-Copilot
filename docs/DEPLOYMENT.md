@@ -1,73 +1,30 @@
-# Production & Staging Deployment Runbook
+# Deployment & Configuration Guide
 
-## 1. Topology
+## 1. Service Topology
+1. **Frontend (`frontend/`, port 3000)**: Next.js 14 App Router UI. Proxies `/api/v1/*` requests to `BACKEND_URL` via `src/app/api/v1/[...path]/route.ts`.
+2. **Backend Gateway (`backend/`, port 4000)**: Express + TypeScript REST/SSE API. Connects to MongoDB (`MONGO_URI`), optional Redis (`REDIS_URL` for rate limiting / token accounting; falls back gracefully when absent), and AI microservice (`AI_SERVICE_URL`).
+3. **AI Microservice (`ai-service/`, port 8000)**: FastAPI + asyncpg + SQLAlchemy + pgvector (`DATABASE_URL`). Requires Alembic migrations (`alembic upgrade head`) before boot (`app/main.py` checks `alembic_version` and `jobs` tables at startup).
 
-| Service | Host | Notes |
-| :--- | :--- | :--- |
-| `frontend/` | Vercel | Next.js 14 App Router (`NEXT_PUBLIC_API_URL`) |
-| `backend/` | Render / Fly.io / Railway | Express API Gateway (`:4000`), only public backend |
-| `ai-service/` | Render / Fly.io / Railway (private) | FastAPI + FastEmbed (`:8000`), protected by `INTERNAL_API_SECRET` |
-| `worker` | Render / Fly.io / Railway (cron/worker) | `python -m app.worker` (daily 02:00 UTC crawl) |
-| Postgres 16 + pgvector | Neon / Supabase | Run `alembic upgrade head` on deploy |
-| MongoDB 7 | MongoDB Atlas | Auth, user profiles, resumes, job tracker |
-| Redis 7 | Upstash / Managed Redis | Rate limiting |
+## 2. Required Environment Variables
+See root `.env.example`, `backend/.env.example`, and `ai-service/.env.example`:
+- **Secrets (min 32 chars)**: `INTERNAL_API_SECRET` (shared between `backend` and `ai-service`), `JWT_ACCESS_SECRET`, `JWT_REFRESH_SECRET`.
+- **Databases**: `MONGO_URI`, `DATABASE_URL` (`postgresql+asyncpg://...`), optional `REDIS_URL`.
+- **LLM Configuration**:
+  - `LLM_PROVIDER`: `auto` | `gemini` | `openai` | `anthropic`. When set to an explicit provider name, the matching API key (`GEMINI_API_KEY`, `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`) MUST be present; the service never silently switches providers.
+  - `LLM_MODEL` (optional global override) or provider defaults: `GEMINI_MODEL=gemini-3.5-flash-lite`, `OPENAI_MODEL=gpt-4o-mini`, `ANTHROPIC_MODEL=claude-3-5-haiku-20241022`.
 
----
-
-## 2. Environment Variables
-
-| Variable | Service | Required | Description |
-| :--- | :--- | :--- | :--- |
-| `INTERNAL_API_SECRET` | `backend`, `ai-service`, `worker` | Yes | ≥32-char shared Bearer secret (`openssl rand -hex 32`) |
-| `DATABASE_URL` | `ai-service`, `worker` | Yes | `postgresql+asyncpg://user:pass@host:5432/db?ssl=require` |
-| `MONGO_URI` | `backend` | Yes | MongoDB connection string |
-| `JWT_ACCESS_SECRET` | `backend` | Yes | ≥32-char JWT signing secret |
-| `JWT_REFRESH_SECRET` | `backend` | Yes | ≥32-char refresh token secret |
-| `AI_SERVICE_URL` | `backend` | Yes | Private URL to `ai-service` |
-| `ALLOWED_ORIGINS` | `ai-service` | Yes | JSON list containing gateway origin(s) |
-| `CLIENT_URL` | `backend` | Yes | Frontend URL for CORS |
-| `NEXT_PUBLIC_API_URL` | `frontend` | Yes | Public URL of `backend` `/api/v1` |
-| `LLM_PROVIDER` | `ai-service` | No | `auto` (default), `openai`, `anthropic`, or `gemini` |
-| `OPENAI_API_KEY` / `ANTHROPIC_API_KEY` / `GEMINI_API_KEY` | `ai-service` | For LLM | At least one key for Agent + LLM RAG |
-
----
-
-## 3. One-Command Local Boot
-
+## 3. Startup Commands
+With Docker Compose (`docker-compose.yml`):
 ```bash
-export INTERNAL_API_SECRET=$(openssl rand -hex 32)
-docker compose up --build -d
-docker compose exec ai-service python scripts/seed_and_migrate.py
+cp .env.example .env
+# Populate INTERNAL_API_SECRET, JWT_ACCESS_SECRET, JWT_REFRESH_SECRET, and at least one LLM key
+docker compose config -q
+docker compose up --build
 ```
-
----
-
-## 4. Backup & Restore Procedures
-
-### PostgreSQL + pgvector
-```bash
-# Backup (custom compressed archive)
-pg_dump "$DATABASE_URL" --format=custom --file="pg_backup_$(date +%F).dump"
-
-# Restore
-pg_restore --dbname="$DATABASE_URL" --clean --if-exists pg_backup_YYYY-MM-DD.dump
-```
-
-### MongoDB
-```bash
-# Backup
-mongodump --uri="$MONGO_URI" --archive="mongo_backup_$(date +%F).gz" --gzip
-
-# Restore
-mongorestore --uri="$MONGO_URI" --archive=mongo_backup_YYYY-MM-DD.gz --gzip --drop
-```
-
----
-
-## 5. Staging & Production Rollout + Rollback
-
-1. Deploy `staging` branch: run `alembic upgrade head`, verify `/health` and `/ready` on `ai-service` and `backend`, run Playwright E2E against staging URL.
-2. Promote to `main` (production): Vercel auto-deploys frontend; backend/ai-service build from pinned Dockerfiles.
-3. **Rollback**:
-   - Application rollback: re-deploy previous image tag / Vercel deployment.
-   - Schema rollback: `alembic downgrade -1` (only if migration is backwards-incompatible).
+Local development:
+1. Start MongoDB, PostgreSQL 16 (with `pgvector` extension), and optionally Redis.
+2. Run database migrations: `cd ai-service && alembic upgrade head`.
+3. Start AI service: `cd ai-service && uvicorn app.main:app --port 8000`.
+4. Build & start Backend: `cd backend && npm run build && node dist/server.js`.
+5. Build & start Frontend: `cd frontend && npm run build && npm run start`.
+6. Trigger live job crawl (admin account): `POST /api/v1/jobs/discovery/crawl` or check `/status`.

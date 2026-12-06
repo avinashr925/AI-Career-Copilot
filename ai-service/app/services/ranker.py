@@ -61,10 +61,12 @@ class HybridJobRankerService:
         pref_coverage = min(1.0, len(matched_pref) / max(1, len(pref_skills_canon))) if pref_skills_canon else 0.70
 
         # 3. Experience Compatibility
-        exp_score = 0.8
+        exp_score = 0.5
         years = candidate.years_of_experience
         level = job.experience_level.lower()
-        if job.is_internship:
+        if candidate.experience_level is None and years == 0.0 and not candidate.experience:
+            exp_score = 0.5
+        elif job.is_internship:
             exp_score = 1.0 if years <= 2.0 else 0.85
         elif level == "entry":
             exp_score = 1.0 if years <= 3.0 else 0.80
@@ -126,7 +128,7 @@ class HybridJobRankerService:
         # Detailed Transparent Explanation
         explanation = (
             f"Candidate matches {len(matched_req)}/{len(req_skills_canon)} required skills with a {round(semantic_sim * 100, 1)}% "
-            f"dense semantic relevance score. Experience level ({candidate.experience_level}) is {round(exp_score * 100)}% compatible "
+            f"dense semantic relevance score. Experience level ({candidate.experience_level or 'unspecified'}) is {round(exp_score * 100)}% compatible "
             f"with the target {job.experience_level} role at {job.company}."
         )
 

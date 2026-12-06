@@ -6,19 +6,20 @@ import { User } from "@modules/auth/models/User.model";
 import { JobApplication } from "@modules/job-tracker/models/JobApplication.model";
 import { createCircuitBreaker } from "@utils/circuitBreaker";
 import { recordTokenUsage } from "@middleware/llmQuota";
+import { computeExperienceYears } from "@utils/experienceDuration";
 import { logger } from "@utils/logger";
 
 const agentChatBreaker = createCircuitBreaker(
-  async (message: string, profile: any, history: any[], userId: string) => {
-    return aiClientService.chatWithAgent(message, profile, history, userId);
+  async (message: string, profile: any, history: any[], userId: string, sessionId?: string) => {
+    return aiClientService.chatWithAgent(message, profile, history, userId, sessionId);
   },
   "AgentChatBreaker",
   { timeout: 45000, errorThresholdPercentage: 50, resetTimeout: 30000 }
 );
 
 const agentStreamBreaker = createCircuitBreaker(
-  async (message: string, profile: any, history: any[], userId: string) => {
-    return aiClientService.streamAgentChat(message, profile, history, userId);
+  async (message: string, profile: any, history: any[], userId: string, sessionId?: string) => {
+    return aiClientService.streamAgentChat(message, profile, history, userId, sessionId);
   },
   "AgentStreamBreaker",
   { timeout: 45000, errorThresholdPercentage: 50, resetTimeout: 30000 }
@@ -45,7 +46,7 @@ async function loadCandidateProfile(userId: string): Promise<any | null> {
 
     if (resume && resume.parsedSections) {
       return {
-        contact: resume.parsedSections.contactInfo || { name: user?.name || "Candidate", email: user?.email },
+        contact: resume.parsedSections.contactInfo || { name: user?.name || undefined, email: user?.email },
         summary: resume.parsedSections.summary || onboarding?.careerGoals || "",
         skills: (resume.parsedSections.skills || []).map((s) => ({
           raw_name: s,
@@ -55,20 +56,28 @@ async function loadCandidateProfile(userId: string): Promise<any | null> {
         experience: (resume.parsedSections.experience || []).map((e) => ({
           title: e.title,
           company: e.company,
+          location: e.location,
           start_date: e.startDate,
           end_date: e.endDate,
-          is_current: false,
+          is_current: /present|current/i.test(e.endDate || ""),
           responsibilities: e.description,
+          achievements: e.achievements || [],
           technologies_used: [],
           quantified_impact: [],
         })),
-        education: resume.parsedSections.education || [],
+        education: (resume.parsedSections.education || []).map((ed) => ({
+          degree: ed.degree,
+          institution: ed.institution,
+          branch: ed.branch,
+          start_year: ed.startYear,
+          graduation_year: ed.graduationYear,
+          gpa: ed.gpa,
+          relevant_coursework: ed.relevantCoursework || [],
+        })),
         projects: resume.parsedSections.projects || [],
         preferred_roles: preferredRoles,
         experience_level: experienceLevel,
-        years_of_experience: (resume.parsedSections.experience || []).length > 0
-          ? Math.max(0.5, (resume.parsedSections.experience || []).length * 1.0)
-          : 0.0,
+        years_of_experience: computeExperienceYears(resume.parsedSections.experience || []),
       };
     }
 
@@ -97,7 +106,7 @@ async function loadCandidateProfile(userId: string): Promise<any | null> {
 export const agentController = {
   async chat(req: Request, res: Response) {
     const userId = req.user!.sub;
-    const { message, conversation_history } = req.body;
+    const { message, conversation_history, session_id } = req.body;
 
     if (!message || !String(message).trim()) {
       return res.status(400).json({ success: false, error: { message: "Message cannot be empty" } });
@@ -109,7 +118,8 @@ export const agentController = {
         message,
         candidateProfile,
         Array.isArray(conversation_history) ? conversation_history : [],
-        userId
+        userId,
+        typeof session_id === "string" ? session_id : undefined
       )) as any;
       if (agentResponse?.tokens_used) {
         await recordTokenUsage(userId, agentResponse.tokens_used);
@@ -133,7 +143,7 @@ export const agentController = {
 
   async streamChat(req: Request, res: Response) {
     const userId = req.user!.sub;
-    const { message, conversation_history } = req.body;
+    const { message, conversation_history, session_id } = req.body;
 
     if (!message || !String(message).trim()) {
       return res.status(400).json({ success: false, error: { message: "Message cannot be empty" } });
@@ -155,7 +165,8 @@ export const agentController = {
         message,
         candidateProfile,
         Array.isArray(conversation_history) ? conversation_history : [],
-        userId
+        userId,
+        typeof session_id === "string" ? session_id : undefined
       )) as any;
 
       res.setHeader("Content-Type", "text/event-stream");
@@ -303,6 +314,61 @@ export const agentController = {
       return res.status(200).json({ success: true, data });
     } catch (err: any) {
       return res.status(400).json({ success: false, error: { code: "DELETE_MEMORY_FAILED", message: err.message } });
+    }
+  },
+
+  async getStatus(_req: Request, res: Response) {
+    try {
+      const data = await aiClientService.getAgentStatus();
+      return res.status(200).json({ success: true, data });
+    } catch (err: any) {
+      return res.status(200).json({
+        success: true,
+        data: {
+          configured: false,
+          operating_mode: "deterministic_fallback",
+          provider: null,
+          model: null,
+          circuit_open: false,
+          error: err?.message || "AI service unreachable",
+        },
+      });
+    }
+  },
+
+  async listSessions(req: Request, res: Response) {
+    try {
+      const data = await aiClientService.listAgentSessions(req.user!.sub);
+      return res.status(200).json({ success: true, data });
+    } catch {
+      return res.status(200).json({ success: true, data: { count: 0, sessions: [], storage_unavailable: true } });
+    }
+  },
+
+  async createSession(req: Request, res: Response) {
+    try {
+      const data = await aiClientService.createAgentSession(req.user!.sub, req.body?.title);
+      return res.status(201).json({ success: true, data });
+    } catch (err: any) {
+      return res.status(503).json({ success: false, error: { code: "SESSION_UNAVAILABLE", message: err?.message || "Could not create session" } });
+    }
+  },
+
+  async getSession(req: Request, res: Response) {
+    try {
+      const data = await aiClientService.getAgentSession(req.user!.sub, req.params.sessionId);
+      return res.status(200).json({ success: true, data });
+    } catch (err: any) {
+      return res.status(404).json({ success: false, error: { code: "SESSION_NOT_FOUND", message: err?.message || "Session not found" } });
+    }
+  },
+
+  async deleteSession(req: Request, res: Response) {
+    try {
+      const data = await aiClientService.deleteAgentSession(req.user!.sub, req.params.sessionId);
+      return res.status(200).json({ success: true, data });
+    } catch (err: any) {
+      return res.status(400).json({ success: false, error: { code: "DELETE_SESSION_FAILED", message: err?.message || "Failed to delete session" } });
     }
   },
 };

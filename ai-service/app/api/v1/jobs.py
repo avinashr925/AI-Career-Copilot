@@ -70,7 +70,7 @@ async def search_jobs(payload: JobSearchQuery):
     paged = filtered[payload.offset : payload.offset + payload.limit]
     return {
         "total_matches": len(filtered),
-        "jobs": [{"job": j.model_dump(), "semantic_similarity": 1.0} for j in paged],
+        "jobs": [{"job": j.model_dump(), "semantic_similarity": None} for j in paged],
     }
 
 @router.post("/recommend", response_model=List[JobMatchResult])
@@ -79,13 +79,13 @@ async def recommend_jobs_for_candidate(
     limit: int = Query(10, ge=1, le=50)
 ):
     """
-    Ranks jobs against a CandidateProfile using explainable multi-signal hybrid scoring.
+    Ranks live indexed jobs against a CandidateProfile using explainable multi-signal hybrid scoring.
+    Never injects synthetic fallback fixtures when the live index is empty.
     """
     profile = CandidateProfile.model_validate(candidate_profile)
     all_jobs = await vector_store.list_all_jobs(limit=100)
     if not all_jobs:
-        await job_ingestion_service.seed_initial_jobs()
-        all_jobs = await vector_store.list_all_jobs(limit=100)
+        return []
 
     ranked_results = ranker_service.rank_jobs_for_candidate(
         candidate=profile,
@@ -130,23 +130,20 @@ async def get_job(job_id: str):
 
 @router.post("/ingest")
 async def trigger_job_ingestion(
-    source: Literal["curated", "arbeitnow"] = "curated",
+    source: Literal["arbeitnow", "remotive", "greenhouse", "lever", "ashby"] = "arbeitnow",
     _admin: str = Depends(require_admin_role),
 ):
     """
-    Ingests fresh job listings into the dynamic persistent index (admin only).
+    Ingests live external job listings via the configured crawler adapter (admin only).
     """
-    if source == "arbeitnow":
-        count = await job_ingestion_service.ingest_from_arbeitnow_feed()
-    else:
-        await job_ingestion_service.seed_initial_jobs(force=True)
-        count = await vector_store.count_jobs()
-
+    from app.ingestion.crawler import crawler_service
+    crawl_res = await crawler_service.run_source_crawl(source)
     return {
         "status": "success",
         "source": source,
         "total_jobs_in_index": await vector_store.count_jobs(),
-        "ingested_count": count
+        "ingested_count": int(crawl_res.get("added", 0)) + int(crawl_res.get("updated", 0)),
+        "crawl_details": crawl_res,
     }
 
 

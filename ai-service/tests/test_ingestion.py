@@ -145,3 +145,19 @@ async def test_ats_and_feed_adapters_with_mock_transport():
     assert len(ab) == 1 and ab[0].external_id == "acme:ash-1"
     assert len(rm) == 1 and rm[0].external_id == "555"
     assert len(ar) == 1 and ar[0].external_id == "arb-1"
+
+
+@pytest.mark.asyncio
+async def test_recommend_returns_empty_when_index_empty_without_seeding_fake_jobs():
+    from app.api.v1.jobs import recommend_jobs_for_candidate
+    from app.models.job import JobModel
+
+    # Ensure JobModel exposes provenance fields cleanly
+    jm = JobModel(job_id="prov-1", source="greenhouse", company="Acme", title="SWE", description="Go")
+    assert jm.status == "active"
+    assert hasattr(jm, "first_seen_at")
+    assert hasattr(jm, "last_verified_at")
+
+    res = await recommend_jobs_for_candidate({"contact": {}, "skills": [{"raw_name": "Python", "canonical_name": "Python"}]}, limit=10)
+    assert res == []
+

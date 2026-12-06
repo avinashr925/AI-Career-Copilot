@@ -2,7 +2,8 @@
 
 import { useState, useEffect, useRef } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { apiFetch, getAccessToken, getApiBaseUrl, getCsrfToken } from "@/lib/api";
+import { apiFetch, getAccessToken, getApiBaseUrl, getCsrfToken, refreshAccessToken } from "@/lib/api";
+import { MarkdownRenderer } from "@/components/MarkdownRenderer";
 import {
   Bot,
   Send,
@@ -18,7 +19,15 @@ import {
   ChevronRight,
   Square,
   ShieldCheck,
+  AlertTriangle,
+  MessageSquare,
 } from "lucide-react";
+
+interface AgentSessionSummary {
+  session_id: string;
+  title: string;
+  updated_at?: string;
+}
 
 interface ToolExecution {
   tool: string;
@@ -59,12 +68,28 @@ export default function CopilotPage() {
   const queryClient = useQueryClient();
   const [mode, setMode] = useState<"agent" | "rag">("agent");
   const [input, setInput] = useState("");
-  const [localMessages, setLocalMessages] = useState<Message[]>([]);
+  const [agentMessages, setAgentMessages] = useState<Message[]>([]);
+  const [ragMessages, setRagMessages] = useState<Message[]>([]);
+  const [activeSessionId, setActiveSessionId] = useState<string | null>(null);
   const [isStreaming, setIsStreaming] = useState(false);
+  const [streamingMsgId, setStreamingMsgId] = useState<string | null>(null);
   const [confirmingId, setConfirmingId] = useState<string | null>(null);
   const [expandedTools, setExpandedTools] = useState<Record<string, boolean>>({});
   const abortRef = useRef<AbortController | null>(null);
-  const hydratedHistoryRef = useRef(false);
+  const hydratedRagRef = useRef(false);
+
+  const { data: statusData } = useQuery({
+    queryKey: ["agent-status"],
+    queryFn: () => apiFetch<any>("/agent/status"),
+    staleTime: 30000,
+  });
+  const aiStatus = statusData?.data;
+
+  const { data: sessionsData } = useQuery({
+    queryKey: ["agent-sessions"],
+    queryFn: () => apiFetch<any>("/agent/sessions"),
+  });
+  const agentSessions: AgentSessionSummary[] = sessionsData?.data?.sessions || [];
 
   const { data: historyData } = useQuery({
     queryKey: ["rag-history"],
@@ -72,23 +97,60 @@ export default function CopilotPage() {
   });
 
   useEffect(() => {
-    if (hydratedHistoryRef.current) return;
+    if (hydratedRagRef.current) return;
     const serverMessages = historyData?.data?.messages;
     if (Array.isArray(serverMessages)) {
-      hydratedHistoryRef.current = true;
-      if (serverMessages.length > 0 && localMessages.length === 0) {
-        setLocalMessages(
-          serverMessages.map((m: any) => ({
-            id: m.id,
-            sender: m.sender,
-            text: m.text,
-            mode: "rag",
-            sources: m.sources || [],
-          }))
-        );
-      }
+      hydratedRagRef.current = true;
+      setRagMessages(
+        serverMessages.map((m: any) => ({
+          id: m.id,
+          sender: m.sender,
+          text: m.text,
+          mode: "rag",
+          sources: m.sources || [],
+        }))
+      );
     }
-  }, [historyData, localMessages.length]);
+  }, [historyData]);
+
+  const loadAgentSession = async (sessionId: string) => {
+    if (isStreaming) return;
+    try {
+      const res = await apiFetch<any>(`/agent/sessions/${encodeURIComponent(sessionId)}`);
+      const sess = res?.data;
+      setActiveSessionId(sessionId);
+      setMode("agent");
+      setAgentMessages(
+        (sess?.messages || []).map((m: any) => ({
+          id: m.id,
+          sender: m.role === "user" ? "user" : "copilot",
+          text: m.content,
+          mode: "agent",
+          sources: m.citations || [],
+        }))
+      );
+    } catch {
+      // Keep current messages if session fails to load
+    }
+  };
+
+  const startNewConversation = () => {
+    if (isStreaming) abortRef.current?.abort();
+    setActiveSessionId(null);
+    setAgentMessages([]);
+    setMode("agent");
+  };
+
+  const deleteSessionMutation = useMutation({
+    mutationFn: (sid: string) => apiFetch<any>(`/agent/sessions/${encodeURIComponent(sid)}`, { method: "DELETE" }),
+    onSuccess: (_data, sid) => {
+      if (activeSessionId === sid) {
+        setActiveSessionId(null);
+        setAgentMessages([]);
+      }
+      queryClient.invalidateQueries({ queryKey: ["agent-sessions"] });
+    },
+  });
 
   const ragMutation = useMutation({
     mutationFn: (question: string) =>
@@ -98,7 +160,7 @@ export default function CopilotPage() {
       }),
     onSuccess: (data) => {
       const resp = data.data;
-      setLocalMessages((prev) => [
+      setRagMessages((prev) => [
         ...prev,
         {
           id: `rag-${Date.now()}`,
@@ -112,7 +174,7 @@ export default function CopilotPage() {
       queryClient.invalidateQueries({ queryKey: ["rag-history"] });
     },
     onError: (err: any) => {
-      setLocalMessages((prev) => [
+      setRagMessages((prev) => [
         ...prev,
         {
           id: `err-${Date.now()}`,
@@ -125,16 +187,30 @@ export default function CopilotPage() {
   });
 
   const clearHistoryMutation = useMutation({
-    mutationFn: () => apiFetch<any>("/rag/history", { method: "DELETE" }),
+    mutationFn: async () => {
+      if (mode === "rag") {
+        return apiFetch<any>("/rag/history", { method: "DELETE" });
+      }
+      if (activeSessionId) {
+        return apiFetch<any>(`/agent/sessions/${encodeURIComponent(activeSessionId)}`, { method: "DELETE" });
+      }
+      return null;
+    },
     onSuccess: () => {
-      setLocalMessages([]);
-      queryClient.invalidateQueries({ queryKey: ["rag-history"] });
+      if (mode === "rag") {
+        setRagMessages([]);
+        queryClient.invalidateQueries({ queryKey: ["rag-history"] });
+      } else {
+        setActiveSessionId(null);
+        setAgentMessages([]);
+        queryClient.invalidateQueries({ queryKey: ["agent-sessions"] });
+      }
     },
   });
 
-  const streamAgentMessage = async (userText: string) => {
+  const streamAgentMessage = async (userText: string, priorMessages: Message[]) => {
     const msgId = `agent-${Date.now()}`;
-    setLocalMessages((prev) => [
+    setAgentMessages((prev) => [
       ...prev,
       { id: msgId, sender: "copilot", text: "", mode: "agent", tools_called: [] },
     ]);
@@ -142,27 +218,38 @@ export default function CopilotPage() {
     const controller = new AbortController();
     abortRef.current = controller;
     setIsStreaming(true);
+    setStreamingMsgId(msgId);
 
     try {
-      const token = getAccessToken();
-      const csrf = getCsrfToken();
-      const res = await fetch(`${getApiBaseUrl()}/agent/chat/stream`, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          ...(csrf ? { "X-CSRF-Token": csrf } : {}),
-          ...(token ? { Authorization: `Bearer ${token}` } : {}),
-        },
-        credentials: "include",
-        signal: controller.signal,
-        body: JSON.stringify({
-          message: userText,
-          conversation_history: localMessages.map((m) => ({
-            role: m.sender === "user" ? "user" : "assistant",
-            content: m.text,
-          })),
-        }),
-      });
+      const doStreamFetch = async (bearerToken: string | null) => {
+        const csrf = getCsrfToken();
+        return fetch(`${getApiBaseUrl()}/agent/chat/stream`, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            ...(csrf ? { "X-CSRF-Token": csrf } : {}),
+            ...(bearerToken ? { Authorization: `Bearer ${bearerToken}` } : {}),
+          },
+          credentials: "include",
+          signal: controller.signal,
+          body: JSON.stringify({
+            message: userText,
+            session_id: activeSessionId || undefined,
+            conversation_history: priorMessages.map((m) => ({
+              role: m.sender === "user" ? "user" : "assistant",
+              content: m.text,
+            })),
+          }),
+        });
+      };
+
+      let res = await doStreamFetch(getAccessToken());
+      if (res.status === 401) {
+        const refreshed = await refreshAccessToken();
+        if (refreshed) {
+          res = await doStreamFetch(refreshed);
+        }
+      }
 
       if (!res.ok || !res.body) {
         throw new Error(`Agent stream failed (${res.status})`);
@@ -174,24 +261,33 @@ export default function CopilotPage() {
 
       while (true) {
         const { done, value } = await reader.read();
-        if (done) break;
-        buffer += decoder.decode(value, { stream: true });
-        const frames = buffer.split("\n\n");
-        buffer = frames.pop() || "";
+        buffer += done ? decoder.decode() : decoder.decode(value, { stream: true });
+        const normalizedBuf = buffer.replace(/\r\n/g, "\n");
+        const frames = normalizedBuf.split("\n\n");
+        buffer = done ? "" : (frames.pop() || "");
 
         for (const frame of frames) {
-          const eventMatch = frame.match(/^event: (.+)$/m);
-          const dataMatch = frame.match(/^data: (.+)$/m);
-          if (!eventMatch || !dataMatch) continue;
+          if (!frame.trim()) continue;
+          const eventMatch = frame.match(/^event:\s*(.+)$/m);
+          const dataLines = frame
+            .split("\n")
+            .filter((l) => l.startsWith("data:"))
+            .map((l) => l.slice(5).trim());
+          if (!eventMatch || dataLines.length === 0) continue;
           const evType = eventMatch[1].trim();
-          const payload = JSON.parse(dataMatch[1]);
+          let payload: any;
+          try {
+            payload = JSON.parse(dataLines.join("\n"));
+          } catch {
+            continue;
+          }
 
           if (evType === "token") {
-            setLocalMessages((prev) =>
+            setAgentMessages((prev) =>
               prev.map((m) => (m.id === msgId ? { ...m, text: m.text + (payload.text || "") } : m))
             );
           } else if (evType === "tool_end") {
-            setLocalMessages((prev) =>
+            setAgentMessages((prev) =>
               prev.map((m) =>
                 m.id === msgId
                   ? {
@@ -210,27 +306,33 @@ export default function CopilotPage() {
               )
             );
           } else if (evType === "citation") {
-            setLocalMessages((prev) =>
+            setAgentMessages((prev) =>
               prev.map((m) =>
                 m.id === msgId ? { ...m, sources: [...(m.sources || []), payload] } : m
               )
             );
           } else if (evType === "confirm_required") {
-            setLocalMessages((prev) =>
+            setAgentMessages((prev) =>
               prev.map((m) => (m.id === msgId ? { ...m, confirm_action: payload } : m))
             );
           } else if (evType === "error") {
-            setLocalMessages((prev) =>
+            setAgentMessages((prev) =>
               prev.map((m) =>
                 m.id === msgId ? { ...m, text: payload.message || "Agent error." } : m
               )
             );
+          } else if (evType === "done") {
+            if (payload?.session_id) {
+              setActiveSessionId(payload.session_id);
+              queryClient.invalidateQueries({ queryKey: ["agent-sessions"] });
+            }
           }
         }
+        if (done) break;
       }
     } catch (err: any) {
       if (err.name !== "AbortError") {
-        setLocalMessages((prev) =>
+        setAgentMessages((prev) =>
           prev.map((m) =>
             m.id === msgId ? { ...m, text: `Error: ${err.message || "Stream interrupted."}` } : m
           )
@@ -238,13 +340,14 @@ export default function CopilotPage() {
       }
     } finally {
       setIsStreaming(false);
+      setStreamingMsgId(null);
       abortRef.current = null;
     }
   };
 
   const handleConfirmAction = async (msgId: string, action: ConfirmAction, approve: boolean) => {
     if (!action.confirmation_token) {
-      setLocalMessages((prev) =>
+      setAgentMessages((prev) =>
         prev.map((m) =>
           m.id === msgId
             ? { ...m, confirm_action: { ...action, cancelled: true }, text: `${m.text}\n\nConfirmation token missing; please re-request action.` }
@@ -263,7 +366,7 @@ export default function CopilotPage() {
           approve,
         }),
       });
-      setLocalMessages((prev) =>
+      setAgentMessages((prev) =>
         prev.map((m) =>
           m.id === msgId && m.confirm_action
             ? {
@@ -285,7 +388,7 @@ export default function CopilotPage() {
         queryClient.invalidateQueries({ queryKey: ["dashboard-applications"] });
       }
     } catch (err: any) {
-      setLocalMessages((prev) =>
+      setAgentMessages((prev) =>
         prev.map((m) =>
           m.id === msgId ? { ...m, text: `${m.text}\n\nConfirmation error: ${err?.message || "Failed"}` } : m
         )
@@ -296,20 +399,20 @@ export default function CopilotPage() {
   };
 
   const isPending = isStreaming || ragMutation.isPending;
+  const displayedMessages = mode === "agent" ? agentMessages : ragMessages;
 
   const handleSend = () => {
     if (!input.trim() || isPending) return;
     const userText = input.trim();
     setInput("");
 
-    setLocalMessages((prev) => [
-      ...prev,
-      { id: `user-${Date.now()}`, sender: "user", text: userText, mode },
-    ]);
-
+    const userMsg: Message = { id: `user-${Date.now()}`, sender: "user", text: userText, mode };
     if (mode === "agent") {
-      streamAgentMessage(userText);
+      const prior = [...agentMessages];
+      setAgentMessages((prev) => [...prev, userMsg]);
+      streamAgentMessage(userText, prior);
     } else {
+      setRagMessages((prev) => [...prev, userMsg]);
       ragMutation.mutate(userText);
     }
   };
@@ -319,27 +422,64 @@ export default function CopilotPage() {
       {/* Left Sidebar */}
       <div className="hidden md:flex flex-col w-64 rounded-2xl glass-card border border-slate-200 dark:border-surface-border p-3.5 space-y-3 shrink-0">
         <button
-          onClick={() => setLocalMessages([])}
+          onClick={startNewConversation}
           className="w-full py-2 px-3 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-semibold text-xs shadow-sm flex items-center justify-center gap-1.5 transition-all"
         >
           <Plus className="w-3.5 h-3.5" /> New Conversation
         </button>
 
         <div className="text-[11px] font-semibold text-slate-400 dark:text-gray-500 uppercase tracking-wider px-2 pt-2">
-          Session
+          {mode === "agent" ? "Agent Sessions" : "Resume RAG"}
         </div>
 
-        <div className="flex-1 overflow-y-auto px-2 text-xs text-slate-500 dark:text-gray-400">
-          {localMessages.length === 0 ? (
-            <p className="py-4">No messages in this session yet.</p>
+        <div className="flex-1 overflow-y-auto px-1 space-y-1 text-xs text-slate-500 dark:text-gray-400">
+          {mode === "agent" ? (
+            agentSessions.length === 0 ? (
+              <p className="py-4 px-2">
+                {agentMessages.length === 0 ? "No saved conversations yet." : `${agentMessages.length} message(s) in draft session.`}
+              </p>
+            ) : (
+              agentSessions.map((sess) => {
+                const isActive = activeSessionId === sess.session_id;
+                return (
+                  <div
+                    key={sess.session_id}
+                    className={`group flex items-center justify-between gap-1 rounded-xl px-2.5 py-2 cursor-pointer transition-colors ${
+                      isActive
+                        ? "bg-indigo-50 dark:bg-indigo-500/15 text-indigo-700 dark:text-indigo-300 font-semibold"
+                        : "hover:bg-slate-100 dark:hover:bg-gray-800/70 text-slate-700 dark:text-gray-300"
+                    }`}
+                    onClick={() => loadAgentSession(sess.session_id)}
+                  >
+                    <div className="flex items-center gap-1.5 min-w-0">
+                      <MessageSquare className="w-3.5 h-3.5 shrink-0 opacity-70" />
+                      <span className="truncate">{sess.title || "Conversation"}</span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        deleteSessionMutation.mutate(sess.session_id);
+                      }}
+                      className="opacity-0 group-hover:opacity-100 p-1 rounded hover:text-rose-500 transition-opacity shrink-0"
+                      title="Delete session"
+                    >
+                      <Trash2 className="w-3 h-3" />
+                    </button>
+                  </div>
+                );
+              })
+            )
           ) : (
-            <p className="py-2">{localMessages.length} message(s) in current session.</p>
+            <p className="py-2 px-2">{ragMessages.length} message(s) in Resume RAG thread.</p>
           )}
         </div>
 
         <div className="pt-2 border-t border-slate-200 dark:border-gray-800 text-[11px] text-slate-400 flex items-center justify-between px-1">
-          <span>SSE Streaming</span>
-          <span className="text-emerald-500">12 Tools</span>
+          <span>{aiStatus?.provider ? `${aiStatus.provider} (${aiStatus.model})` : "AI Status"}</span>
+          <span className={aiStatus?.operating_mode === "full_ai" ? "text-emerald-500" : "text-amber-500"}>
+            {aiStatus?.operating_mode === "full_ai" ? "Live AI" : aiStatus?.operating_mode === "partial" ? "Degraded" : "Fallback"}
+          </span>
         </div>
       </div>
 
@@ -390,18 +530,32 @@ export default function CopilotPage() {
           </div>
         </div>
 
+        {aiStatus && aiStatus.operating_mode !== "full_ai" && (
+          <div className="rounded-xl border border-amber-300 dark:border-amber-700 bg-amber-50 dark:bg-amber-950/30 px-3 py-2 text-xs text-amber-900 dark:text-amber-200 flex items-center gap-2">
+            <AlertTriangle className="w-4 h-4 shrink-0 text-amber-600" />
+            <span>
+              <strong>Operating mode: {aiStatus.operating_mode}</strong> —{" "}
+              {aiStatus.error || "LLM synthesis is currently degraded; deterministic retrieval remains available."}
+            </span>
+          </div>
+        )}
+
         {/* Messages Stream */}
         <div className="flex-1 overflow-y-auto space-y-4 pr-1">
-          {localMessages.length === 0 ? (
+          {displayedMessages.length === 0 ? (
             <div className="h-full flex flex-col items-center justify-center text-center p-8 space-y-2">
               <Bot className="w-10 h-10 text-indigo-500/70" />
-              <h3 className="text-sm font-bold text-slate-900 dark:text-white">Start a conversation</h3>
+              <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+                {mode === "agent" ? "Start an Agent conversation" : "Query your indexed resume"}
+              </h3>
               <p className="text-xs text-slate-500 dark:text-gray-400 max-w-md">
-                Ask about matching jobs, skill gaps, cover notes, or query your uploaded resume.
+                {mode === "agent"
+                  ? "Ask about matching jobs, skill gaps, career strategy, or cover notes."
+                  : "Ask specific evidence-backed questions grounded in your uploaded resume chunks."}
               </p>
             </div>
           ) : (
-            localMessages.map((msg) => {
+            displayedMessages.map((msg) => {
               const isExpanded = !!expandedTools[msg.id];
               return (
                 <div
@@ -444,13 +598,24 @@ export default function CopilotPage() {
 
                     {/* Message Bubble */}
                     <div
-                      className={`p-4 rounded-2xl text-xs sm:text-sm leading-relaxed whitespace-pre-line ${
+                      className={`p-4 rounded-2xl text-xs sm:text-sm leading-relaxed ${
                         msg.sender === "user"
-                          ? "bg-indigo-600 text-white rounded-br-none"
+                          ? "bg-indigo-600 text-white rounded-br-none whitespace-pre-wrap break-words"
                           : "bg-white dark:bg-gray-900 border border-slate-200 dark:border-gray-800 text-slate-800 dark:text-gray-200 rounded-bl-none shadow-sm"
                       }`}
                     >
-                      {msg.text || (isStreaming ? "Thinking..." : "")}
+                      {msg.sender === "user" ? (
+                        msg.text
+                      ) : msg.text ? (
+                        <MarkdownRenderer
+                          content={msg.text}
+                          isStreaming={isStreaming && streamingMsgId === msg.id}
+                        />
+                      ) : isStreaming && streamingMsgId === msg.id ? (
+                        <span className="text-slate-400 dark:text-gray-500 animate-pulse">Thinking...</span>
+                      ) : (
+                        ""
+                      )}
                     </div>
 
                     {/* Confirm Card for Mutating Actions */}

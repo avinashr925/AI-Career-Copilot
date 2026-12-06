@@ -51,6 +51,12 @@ def _bm25_score(query: str, job_doc: str) -> float:
 
 async def run_retrieval_eval(jobs: List[JobModel], max_queries: Optional[int] = None) -> Dict[str, Any]:
     data = json.loads(DATASET_PATH.read_text())
+    sample_keys = set(data["queries"][0]["graded_relevance"].keys()) if data.get("queries") else set()
+    has_v2_corpus = any(j.job_id in sample_keys for j in jobs)
+    if not has_v2_corpus:
+        # Offline / in-memory corpus uses deterministic company-graded v1.0 dataset
+        from evals.generate_datasets import generate_retrieval_dataset
+        data = generate_retrieval_dataset()
     queries = data["queries"][:max_queries] if max_queries else data["queries"]
     profiles_by_id = {p["profile_id"]: p for p in data["profiles"]}
 

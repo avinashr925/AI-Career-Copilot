@@ -27,6 +27,11 @@ class JobModel(BaseModel):
     application_url: str = Field("", description="URL to apply directly on company website")
     posted_date: Optional[str] = None
     expiration_date: Optional[str] = None
+    status: str = Field("active", description="active | stale | closed | unknown")
+    first_seen_at: Optional[datetime] = None
+    last_seen_at: Optional[datetime] = None
+    last_verified_at: Optional[datetime] = None
+    content_hash: Optional[str] = None
     last_updated: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
     source_metadata: Dict[str, Any] = Field(default_factory=dict)
 

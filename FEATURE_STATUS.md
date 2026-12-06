@@ -3,10 +3,11 @@
 **Allowed States**: `NOT_STARTED` | `IN_PROGRESS` | `IMPLEMENTED` | `TESTED` | `VERIFIED_IN_STAGING` | `VERIFIED_IN_PRODUCTION` | `BLOCKED_BY_EXTERNAL_CONFIGURATION`
 
 *Verification Summary*:
-- `ai-service` pytest (`cd ai-service && ./venv/bin/pytest -v`): **53 passed, 0 failed** (uses `InMemoryAsyncVectorStore` for pgvector unit tests; live external LLM & ATS HTTP calls mocked in unit suite).
-- `backend` tsc + lint + Jest (`cd backend && npx tsc --noEmit && npm run lint && npm test`): **16 suites passed, 54 tests passed, 0 failed** (`mongod` v8.0.38 with `wiredTiger`; 0 TS errors, 0 ESLint errors, 2 pre-existing unused-var warnings).
-- `frontend` tsc + lint + Next.js build (`cd frontend && npx tsc --noEmit && npm run lint && npm run build`): **0 errors, 0 warnings, 25/25 routes compiled**.
-- `frontend` Playwright E2E (`e2e/critical-flows.spec.ts` against compiled `node backend/dist/server.js` + `next start` + `mongod`): **2 passed, 0 failed**.
+- `ai-service` pytest (`cd ai-service && ./venv/bin/pytest -v`): **69 passed, 0 failed** (uses `InMemoryAsyncVectorStore` for pgvector unit tests; live external LLM & ATS HTTP calls mocked in unit suite).
+- `backend` tsc + lint + Jest (`cd backend && npx tsc --noEmit && npm run lint && npm test`): **16 suites passed, 58 tests passed, 0 failed** (`mongod` v8.0.38 with `wiredTiger`; 0 TS errors, 0 ESLint errors).
+- `frontend` tsc + lint + Next.js build (`cd frontend && npx tsc --noEmit && npm run lint && npm run build`): **0 errors, 0 warnings, 26/26 routes compiled**.
+- `frontend` Playwright E2E (`e2e/critical-flows.spec.ts` against compiled `node backend/dist/server.js` + `next start` + `mongod` + in-memory FastAPI `ai-service` E2E harness): **2 passed, 0 failed** (covers public routes/status, signup/login/cookie reload, onboarding, resumes, Copilot streamed Markdown + RAG abstention, jobs Kanban, GitHub, interview, and privacy GDPR delete).
+- Docker daemon & native PostgreSQL 16+pgvector are not running locally; container compose build and live Postgres SQL integration (`RUN_PG_INTEGRATION=1`) remain `BLOCKED_BY_EXTERNAL_CONFIGURATION` locally.
 
 ---
 
@@ -56,14 +57,14 @@
 
 | Feature | State | Frontend | API Endpoint | Backend Service | DB / AI Deps | Tests & Result | Outstanding Defects & Config |
 |---|---|---|---|---|---|---|---|
-| 12-Tool Streaming Agent & Confirm Gate | `TESTED` | `/copilot` | `POST /agent/chat`, `POST /agent/chat/stream`, `POST /agent/confirm`, `GET /agent/tools` | `agentController`, `llmQuota` | Postgres: `agent_*`, `llm_calls`, `jobs`, `resume_chunks`; Mongo: `JobApplication`; Redis | Pytest `test_agent.py` (5 passed), `test_prompt_injection.py` (7 passed) | Single-use `confirmation_token` bound to user & 300s TTL; loop halts on `confirm_required`; syncs MongoDB `JobApplication` |
+| 12-Tool Streaming Agent, Sessions & Confirm Gate | `TESTED` | `/copilot` | `POST /agent/chat`, `POST /agent/chat/stream`, `POST /agent/confirm`, `GET/POST/DELETE /agent/sessions`, `GET /agent/status`, `GET /agent/tools` | `agentController`, `llmQuota` | Postgres: `agent_*`, `llm_calls`, `jobs`, `resume_chunks`; Mongo: `JobApplication`; Redis | Pytest `test_agent.py` (6 passed), `test_llm_client.py` (8 passed), `test_prompt_injection.py` (7 passed); Playwright E2E Markdown & RAG | Persisted session CRUD, Markdown rendering via `<MarkdownRenderer />`, circuit breaker & strict explicit `LLM_PROVIDER` checks |
 | Long-Term Agent Memory | `TESTED` | `/settings`, `/copilot` | `GET/DELETE /agent/memories` | `agentController` | Postgres: `agent_memory` | Pytest `test_agent.py`, `test_prompt_injection.py`, `test_auth.py` | Enforces `X-User-Id` isolation & invalid UUID 400 handling; pooled `httpx.AsyncClient` in `llm_client.py` |
 
 ## Module 7: Advanced RAG System
 
 | Feature | State | Frontend | API Endpoint | Backend Service | DB / AI Deps | Tests & Result | Outstanding Defects & Config |
 |---|---|---|---|---|---|---|---|
-| Resume Chunking, Hybrid Retrieval, Groundedness & Citations | `TESTED` | `/copilot` | `POST /rag/query`, `POST /rag/index`, `GET/DELETE /rag/history` | `ragEngineService` | Mongo: `RagChat`, `Resume`; Postgres: `resume_chunks` | Pytest `test_rag.py` (2 passed), `test_search_pipeline.py`; Jest `rag.test.ts` | `filter_section` implemented; fixed groundedness `"not found"` bypass; added `delimit_untrusted` tag breakout guard |
+| Resume Chunking, Hybrid Retrieval, Groundedness & Citations | `TESTED` | `/copilot` | `POST /rag/query`, `POST /rag/index`, `GET/DELETE /rag/history` | `ragEngineService`, `resumeQueueService` | Mongo: `RagChat`, `Resume`; Postgres: `resume_chunks`, `candidates` | Pytest `test_rag.py` (6 passed), `test_search_pipeline.py`; Jest `rag.test.ts`; Playwright E2E RAG & abstention | Section-aware chunker, hybrid dense+TSVECTOR RRF, document_id isolation, validated `[n]` citations & synchronous `indexingStatus` tracking |
 
 ## Module 8: Skill Gap Analysis & Learning Roadmap
 

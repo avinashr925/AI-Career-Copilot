@@ -106,3 +106,48 @@
 .dark ::-webkit-scrollbar-thumb:hover {
   background: #374151;
 }
+
+/* Syntax highlighting tokens for fenced code blocks (dark surface) */
+.cc-markdown pre code,
+.cc-markdown pre code.hljs {
+  display: block;
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  color: #e2e8f0;
+  padding: 0;
+  font-size: inherit;
+}
+.cc-markdown .hljs-comment,
+.cc-markdown .hljs-quote {
+  color: #94a3b8;
+  font-style: italic;
+}
+.cc-markdown .hljs-keyword,
+.cc-markdown .hljs-selector-tag,
+.cc-markdown .hljs-subst {
+  color: #c084fc;
+}
+.cc-markdown .hljs-string,
+.cc-markdown .hljs-doctag,
+.cc-markdown .hljs-regexp {
+  color: #86efac;
+}
+.cc-markdown .hljs-number,
+.cc-markdown .hljs-literal,
+.cc-markdown .hljs-variable,
+.cc-markdown .hljs-template-variable {
+  color: #fbbf24;
+}
+.cc-markdown .hljs-title,
+.cc-markdown .hljs-section,
+.cc-markdown .hljs-name,
+.cc-markdown .hljs-type,
+.cc-markdown .hljs-built_in {
+  color: #60a5fa;
+}
+.cc-markdown .hljs-attr,
+.cc-markdown .hljs-attribute,
+.cc-markdown .hljs-property {
+  color: #38bdf8;
+}
