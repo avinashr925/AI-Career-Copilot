@@ -2,7 +2,10 @@ name: CI
 
 on:
   push:
-    branches: [main, staging]
+    branches:
+      - main
+      - staging
+      - "fix/**"
   pull_request:
     branches: [main]
 
