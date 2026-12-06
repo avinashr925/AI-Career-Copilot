@@ -239,12 +239,77 @@ class InMemoryAsyncVectorStore:
         return None
 
 
-@pytest.fixture(autouse=True)
-def patch_vector_store_for_unit_tests(monkeypatch, request):
-    """Use InMemoryAsyncVectorStore for unit tests when no live Postgres is requested."""
-    if os.environ.get("RUN_PG_INTEGRATION") == "1" or request.node.get_closest_marker("integration"):
-        return
+import uuid
+from app.services.embeddings import embedding_service
+from app.services.memory import AgentMemoryService
+
+
+class InMemoryAgentMemoryService(AgentMemoryService):
+    """In-memory test double for PostgreSQL/pgvector AgentMemoryService."""
+
+    def __init__(self) -> None:
+        self.memories: Dict[str, List[Tuple[str, str, str, List[float]]]] = {}
+
+    async def save_memory(
+        self,
+        user_ref: str,
+        kind: str,
+        content: str,
+        source_message_id: Any = None,
+        session: Any = None,
+    ) -> Dict[str, Any]:
+        if kind not in ("preference", "fact", "decision"):
+            kind = "preference"
+        emb = embedding_service.embed_text(content)
+        mem_id = str(uuid.uuid4())
+        self.memories.setdefault(user_ref, []).append((mem_id, kind, content, emb))
+        return {"id": mem_id, "kind": kind, "content": content}
+
+    async def recall_memories(
+        self,
+        user_ref: str,
+        query: str,
+        top_k: int = 5,
+        session: Any = None,
+    ) -> List[Dict[str, Any]]:
+        items = self.memories.get(user_ref, [])
+        if not items:
+            return []
+        q = np.array(embedding_service.embed_query(query), dtype=np.float32)
+        qn = float(np.linalg.norm(q)) or 1.0
+        scored = []
+        for mem_id, kind, content, emb in items:
+            v = np.array(emb, dtype=np.float32)
+            vn = float(np.linalg.norm(v)) or 1.0
+            sim = float(np.dot(q, v) / (qn * vn))
+            scored.append({"id": mem_id, "kind": kind, "content": content, "similarity": round(sim, 3)})
+        scored.sort(key=lambda x: x["similarity"], reverse=True)
+        return scored[:top_k]
+
+    async def list_memories(self, user_ref: str, session: Any = None) -> List[Dict[str, Any]]:
+        return [
+            {"id": mid, "kind": kind, "content": content, "created_at": None}
+            for mid, kind, content, _ in reversed(self.memories.get(user_ref, []))
+        ]
+
+    async def delete_memory(self, user_ref: str, memory_id: str, session: Any = None) -> bool:
+        try:
+            uuid.UUID(memory_id)
+        except ValueError as exc:
+            raise ValueError("Invalid memory ID") from exc
+        items = self.memories.get(user_ref, [])
+        kept = [row for row in items if row[0] != memory_id]
+        if len(kept) == len(items):
+            return False
+        self.memories[user_ref] = kept
+        return True
+
+
+def apply_in_memory_stores() -> tuple[InMemoryAsyncVectorStore, InMemoryAgentMemoryService]:
+    """Attach fresh in-memory vector & memory test doubles across all service modules."""
     fake_store = InMemoryAsyncVectorStore()
+    fake_memory = InMemoryAgentMemoryService()
+
     import app.services.vector_store as vs_mod
     import app.services.job_ingestion as ji_mod
     import app.services.rag as rag_mod
@@ -253,6 +318,56 @@ def patch_vector_store_for_unit_tests(monkeypatch, request):
     import app.services.search_pipeline as sp_mod
     import app.api.v1.jobs as jobs_api_mod
     import app.api.v1.resumes as resumes_api_mod
+    import app.services.memory as mem_mod
+    import app.services.agent as agent_mod
+    import app.api.v1.agent as agent_api_mod
+    import evals.runner as runner_mod
+
+    vs_mod.vector_store = fake_store
+    ji_mod.vector_store = fake_store
+    ji_mod.job_ingestion_service.vector_store = fake_store
+    rag_mod.vector_store = fake_store
+    agent_tools_mod.vector_store = fake_store
+    eval_mod.vector_store = fake_store
+    sp_mod.vector_store = fake_store
+    jobs_api_mod.vector_store = fake_store
+    resumes_api_mod.vector_store = fake_store
+    runner_mod.vector_store = fake_store
+
+    mem_mod.memory_service = fake_memory
+    agent_tools_mod.memory_service = fake_memory
+    agent_mod.memory_service = fake_memory
+    agent_api_mod.memory_service = fake_memory
+    return fake_store, fake_memory
+
+    async def upsert_candidate_profile(
+        self,
+        candidate_id: str,
+        parsed_profile: Optional[Dict[str, Any]] = None,
+        profile_embedding: Optional[List[float]] = None,
+        session: Any = None,
+    ) -> None:
+        return None
+
+
+@pytest.fixture(autouse=True)
+def patch_vector_store_for_unit_tests(monkeypatch, request):
+    """Use InMemoryAsyncVectorStore and InMemoryAgentMemoryService when no live Postgres is requested."""
+    if os.environ.get("RUN_PG_INTEGRATION") == "1" or request.node.get_closest_marker("integration"):
+        return
+    fake_store = InMemoryAsyncVectorStore()
+    fake_memory = InMemoryAgentMemoryService()
+    import app.services.vector_store as vs_mod
+    import app.services.job_ingestion as ji_mod
+    import app.services.rag as rag_mod
+    import app.services.agent_tools as agent_tools_mod
+    import app.services.evaluator as eval_mod
+    import app.services.search_pipeline as sp_mod
+    import app.api.v1.jobs as jobs_api_mod
+    import app.api.v1.resumes as resumes_api_mod
+    import app.services.memory as mem_mod
+    import app.services.agent as agent_mod
+    import app.api.v1.agent as agent_api_mod
 
     monkeypatch.setattr(vs_mod, "vector_store", fake_store)
     monkeypatch.setattr(ji_mod, "vector_store", fake_store)
@@ -263,3 +378,8 @@ def patch_vector_store_for_unit_tests(monkeypatch, request):
     monkeypatch.setattr(sp_mod, "vector_store", fake_store)
     monkeypatch.setattr(jobs_api_mod, "vector_store", fake_store)
     monkeypatch.setattr(resumes_api_mod, "vector_store", fake_store)
+
+    monkeypatch.setattr(mem_mod, "memory_service", fake_memory)
+    monkeypatch.setattr(agent_tools_mod, "memory_service", fake_memory)
+    monkeypatch.setattr(agent_mod, "memory_service", fake_memory)
+    monkeypatch.setattr(agent_api_mod, "memory_service", fake_memory)
