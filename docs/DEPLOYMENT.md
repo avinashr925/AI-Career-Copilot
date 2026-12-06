@@ -11,7 +11,7 @@ See root `.env.example`, `backend/.env.example`, and `ai-service/.env.example`:
 - **Databases**: `MONGO_URI`, `DATABASE_URL` (`postgresql+asyncpg://...`), optional `REDIS_URL`.
 - **LLM Configuration**:
   - `LLM_PROVIDER`: `auto` | `gemini` | `openai` | `anthropic`. When set to an explicit provider name, the matching API key (`GEMINI_API_KEY`, `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`) MUST be present; the service never silently switches providers.
-  - `LLM_MODEL` (optional global override) or provider defaults: `GEMINI_MODEL=gemini-2.5-flash`, `OPENAI_MODEL=gpt-4o-mini`, `ANTHROPIC_MODEL=claude-3-5-haiku-20241022`.
+  - `LLM_MODEL` (optional global override) or provider defaults: `GEMINI_MODEL=gemini-3.5-flash-lite`, `OPENAI_MODEL=gpt-4o-mini`, `ANTHROPIC_MODEL=claude-3-5-haiku-20241022`.
 
 ## 3. Startup Commands
 With Docker Compose (`docker-compose.yml`):

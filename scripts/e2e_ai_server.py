@@ -105,14 +105,14 @@ async def e2e_complete(messages, **kwargs):
         return LLMResponse(
             content="Not found in your resume. Your resume does not mention a driver's license number.",
             provider="gemini",
-            model="gemini-2.5-flash",
+            model="gemini-3.5-flash-lite",
             token_in=20,
             token_out=15,
         )
     return LLMResponse(
         content="The candidate lists **Python**, **TypeScript**, and **PostgreSQL** in their resume [1].",
         provider="gemini",
-        model="gemini-2.5-flash",
+        model="gemini-3.5-flash-lite",
         token_in=25,
         token_out=18,
     )

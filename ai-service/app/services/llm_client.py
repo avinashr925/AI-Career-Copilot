@@ -34,6 +34,7 @@ PRICING_PER_1M: Dict[str, tuple[float, float]] = {
     "gpt-4.1-mini": (0.40, 1.60),
     "claude-3-5-sonnet-20241022": (3.00, 15.00),
     "claude-3-5-haiku-20241022": (0.80, 4.00),
+    "gemini-3.5-flash-lite": (0.30, 2.50),
     "gemini-2.5-flash": (0.30, 2.50),
     "gemini-2.0-flash": (0.10, 0.40),
     "gemini-1.5-flash": (0.075, 0.30),
@@ -106,7 +107,7 @@ class LLMClient:
             return getattr(settings, "OPENAI_MODEL", "gpt-4o-mini") or "gpt-4o-mini"
         if provider == "anthropic":
             return getattr(settings, "ANTHROPIC_MODEL", "claude-3-5-haiku-20241022") or "claude-3-5-haiku-20241022"
-        return getattr(settings, "GEMINI_MODEL", "gemini-2.5-flash") or "gemini-2.5-flash"
+        return getattr(settings, "GEMINI_MODEL", "gemini-3.5-flash-lite") or "gemini-3.5-flash-lite"
 
     def _is_circuit_open(self, provider: str) -> bool:
         st = self._cb_state.get(provider)

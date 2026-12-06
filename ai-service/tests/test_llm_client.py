@@ -31,6 +31,8 @@ def test_redact_pii_strips_email_phone_and_api_key():
 def test_estimate_cost_usd():
     cost = estimate_cost_usd("gpt-4o-mini", 1_000_000, 1_000_000)
     assert cost == pytest.approx(0.75, rel=1e-4)
+    gemini_cost = estimate_cost_usd("gemini-3.5-flash-lite", 1_000_000, 1_000_000)
+    assert gemini_cost == pytest.approx(2.80, rel=1e-4)
 
 
 def test_resolve_provider_raises_when_unconfigured(monkeypatch):
@@ -66,10 +68,10 @@ def test_resolve_provider_uses_verified_stable_models(monkeypatch):
     client = LLMClient()
     provider, _key, model = client.resolve_provider()
     assert provider == "gemini"
-    assert model == "gemini-2.5-flash"
+    assert model == "gemini-3.5-flash-lite"
     status = client.get_status()
     assert status["operating_mode"] == "full_ai"
-    assert status["model"] == "gemini-2.5-flash"
+    assert status["model"] == "gemini-3.5-flash-lite"
 
 
 @pytest.mark.asyncio
