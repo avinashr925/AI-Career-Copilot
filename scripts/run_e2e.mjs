@@ -67,6 +67,7 @@ try {
     stdio: ["ignore", "pipe", "pipe"],
   });
   procs.push(aiProc);
+  aiProc.stdout.on("data", (d) => process.stdout.write(`[ai] ${d}`));
   aiProc.stderr.on("data", (d) => process.stderr.write(`[ai] ${d}`));
 
   await waitForUrl("http://127.0.0.1:8000/health", 60000);
@@ -84,6 +85,9 @@ try {
       INTERNAL_API_SECRET: internalSecret,
       JWT_ACCESS_SECRET: accessSecret,
       JWT_REFRESH_SECRET: refreshSecret,
+      GOOGLE_CLIENT_ID: process.env.GOOGLE_CLIENT_ID || "test-google-client-id.apps.googleusercontent.com",
+      GOOGLE_CLIENT_SECRET: process.env.GOOGLE_CLIENT_SECRET || "test-google-client-secret",
+      GOOGLE_CALLBACK_URL: process.env.GOOGLE_CALLBACK_URL || "http://localhost:4000/api/v1/auth/google/callback",
       SMTP_HOST: "",
       SMTP_PORT: "0",
       SMTP_USER: "",
@@ -93,6 +97,7 @@ try {
     stdio: ["ignore", "pipe", "pipe"],
   });
   procs.push(backendProc);
+  backendProc.stdout.on("data", (d) => process.stdout.write(`[backend] ${d}`));
   backendProc.stderr.on("data", (d) => process.stderr.write(`[backend] ${d}`));
 
   await waitForUrl("http://127.0.0.1:4000/health", 30000);

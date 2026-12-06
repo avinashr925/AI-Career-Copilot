@@ -171,4 +171,6 @@ jobs:
           INTERNAL_API_SECRET: ci_test_internal_api_secret_at_least_32_characters
           JWT_ACCESS_SECRET: ci_test_jwt_access_secret_at_least_32_characters
           JWT_REFRESH_SECRET: ci_test_jwt_refresh_secret_at_least_32_characters
+          GOOGLE_CLIENT_ID: test-google-client-id.apps.googleusercontent.com
+          GOOGLE_CLIENT_SECRET: test-google-client-secret
         run: node scripts/run_e2e.mjs
