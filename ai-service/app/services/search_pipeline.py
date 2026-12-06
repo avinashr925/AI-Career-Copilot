@@ -14,7 +14,12 @@ from app.models.candidate import CandidateProfile
 from app.services.embeddings import embedding_service
 from app.services.query_understanding import ParsedQueryFilters, parse_query
 from app.services.ranker import ranker_service
-from app.services.reranker import mmr_diversify, reranker_service
+from app.services.reranker import (
+    apply_company_personalisation,
+    mmr_diversify,
+    normalize_rrf_scores,
+    reranker_service,
+)
 from app.services.vector_store import vector_store
 
 logger = logging.getLogger(__name__)
@@ -101,6 +106,7 @@ class SearchPipelineService:
             )
             cand_vec = await asyncio.to_thread(embedding_service.embed_text, cand_text)
 
+        norm_rrf_scores = normalize_rrf_scores([rrf_s for _, rrf_s, _ in top_50])
         scored_items = []
         for idx, (job, rrf_score, dense_sim) in enumerate(top_50):
             if job.job_id in feedback_signals["dismissed_jobs"]:
@@ -109,7 +115,7 @@ class SearchPipelineService:
             base_rel = (
                 ce_scores[idx]
                 if (ce_scores is not None and idx < len(ce_scores))
-                else min(1.0, rrf_score * 30.0)
+                else norm_rrf_scores[idx]
             )
             match_result = None
             if candidate_profile is not None:
@@ -120,8 +126,12 @@ class SearchPipelineService:
             else:
                 combined_rel = base_rel
 
-            if use_personalisation and job.company.lower() in feedback_signals["liked_companies"]:
-                combined_rel = min(1.0, combined_rel + 0.08)
+            if use_personalisation:
+                combined_rel = apply_company_personalisation(
+                    combined_rel,
+                    base_rel,
+                    job.company.lower() in feedback_signals["liked_companies"],
+                )
 
             scored_items.append(
                 (

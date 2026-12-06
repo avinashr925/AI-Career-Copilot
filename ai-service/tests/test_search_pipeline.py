@@ -6,7 +6,11 @@ from app.services.job_ingestion import job_ingestion_service
 from app.services.llm_client import LLMResponse, llm_client
 from app.services.query_understanding import extract_query_filters_rules
 from app.services.rag import ClaimCheckItem, ClaimVerificationResult, rag_service
-from app.services.reranker import mmr_diversify
+from app.services.reranker import (
+    apply_company_personalisation,
+    mmr_diversify,
+    normalize_rrf_scores,
+)
 from app.services.search_pipeline import RANKING_VERSION, search_pipeline
 import app.services.vector_store as vs_mod
 
@@ -133,3 +137,23 @@ async def test_rag_filter_section_restricts_citations(monkeypatch):
     )
     assert res.citations
     assert all("experience" in (c.section or "").lower() for c in res.citations)
+
+
+def test_normalize_rrf_scores_preserves_spread_and_handles_edge_cases():
+    assert normalize_rrf_scores([]) == []
+    assert normalize_rrf_scores([0.032]) == [1.0]
+    assert normalize_rrf_scores([0.03, 0.03]) == [1.0, 1.0]
+
+    normed = normalize_rrf_scores([0.0328, 0.0310, 0.0294])
+    assert normed[0] == pytest.approx(1.0)
+    assert normed[-1] == pytest.approx(0.0)
+    assert 0.4 < normed[1] < 0.6
+
+
+def test_apply_company_personalisation_is_gated_by_query_relevance():
+    # Off-topic job from a liked company receives no boost
+    assert apply_company_personalisation(0.25, 0.0, True) == pytest.approx(0.25)
+    # Relevant job from a liked company receives the proportional boost
+    assert apply_company_personalisation(0.85, 1.0, True) == pytest.approx(0.93)
+    # Non-liked company receives no boost regardless of relevance
+    assert apply_company_personalisation(0.85, 1.0, False) == pytest.approx(0.85)
