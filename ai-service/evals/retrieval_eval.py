@@ -14,7 +14,11 @@ from app.models.candidate import CandidateContact, CandidateProfile, CandidateSk
 from app.models.job import JobModel
 from app.services.embeddings import embedding_service
 from app.services.ranker import ranker_service
-from app.services.reranker import mmr_diversify
+from app.services.reranker import (
+    apply_company_personalisation,
+    mmr_diversify,
+    normalize_rrf_scores,
+)
 
 DATASET_PATH = Path(__file__).resolve().parent / "datasets" / "retrieval_benchmark.json"
 
@@ -122,12 +126,20 @@ async def run_retrieval_eval(jobs: List[JobModel], max_queries: Optional[int] = 
                     cand = cand_objs[q["profile_id"]]
                     cand_vec = cand_vecs[q["profile_id"]]
                     top_pool = rrf_order[:rerank_pool]
+                    norm_rrf_map = dict(
+                        zip(top_pool, normalize_rrf_scores([rrf[i] for i in top_pool]))
+                    )
                     final_scores = {}
                     for i in top_pool:
                         mr = ranker_service.compute_ranking(cand, jobs[i], candidate_vector=cand_vec, job_vector=job_vecs[i])
-                        s = 0.25 * (mr.match_score / 100.0) + 0.75 * min(1.0, rrf[i] * 30.0)
-                        if mode == "hybrid_rerank_personalisation" and jobs[i].company.lower() == prof["liked_company"].lower():
-                            s = min(1.0, s + 0.08)
+                        norm_rrf = norm_rrf_map[i]
+                        s = 0.25 * (mr.match_score / 100.0) + 0.75 * norm_rrf
+                        if mode == "hybrid_rerank_personalisation":
+                            s = apply_company_personalisation(
+                                s,
+                                norm_rrf,
+                                jobs[i].company.lower() == prof["liked_company"].lower(),
+                            )
                         final_scores[i] = s
 
                     if mode == "hybrid_rerank_personalisation":

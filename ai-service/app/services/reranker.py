@@ -121,4 +121,29 @@ def mmr_diversify(
     return [(obj, score) for obj, score, _ in selected]
 
 
+def normalize_rrf_scores(rrf_scores: Sequence[float]) -> List[float]:
+    """Min-max normalize RRF scores to [0.0, 1.0] across the candidate pool."""
+    if not rrf_scores:
+        return []
+    lo = min(rrf_scores)
+    hi = max(rrf_scores)
+    span = hi - lo
+    if span <= 0.0:
+        return [1.0 for _ in rrf_scores]
+    return [(s - lo) / span for s in rrf_scores]
+
+
+def apply_company_personalisation(
+    combined_score: float,
+    query_relevance: float,
+    is_liked_company: bool,
+    boost: float = 0.08,
+) -> float:
+    """Apply a query-relevance-gated liked-company boost so off-topic jobs do not outrank query matches."""
+    if not is_liked_company:
+        return combined_score
+    gated_rel = max(0.0, min(1.0, query_relevance))
+    return min(1.0, combined_score + boost * gated_rel)
+
+
 reranker_service = CrossEncoderReranker()
