@@ -12,6 +12,7 @@ export default function StatusPage() {
 
   const statusData = data?.data;
   const idx = statusData?.index;
+  const llm = statusData?.llm;
   const jobsBySource: Record<string, number> = idx?.jobs_by_source || {};
   const recentRuns: any[] = idx?.recent_runs || [];
   const latestRun = recentRuns[0];
@@ -39,6 +40,38 @@ export default function StatusPage() {
         </div>
       ) : (
         <>
+          <div className="grid grid-cols-1 sm:grid-cols-4 gap-4">
+            <div className="p-4 rounded-2xl glass-card space-y-1 text-xs">
+              <span className="text-slate-500 dark:text-gray-400 font-semibold">Backend &amp; MongoDB</span>
+              <p className={`text-base font-bold capitalize ${statusData?.gateway === "connected" ? "text-emerald-500" : "text-rose-500"}`}>
+                {statusData?.gateway || "unknown"}
+              </p>
+            </div>
+            <div className="p-4 rounded-2xl glass-card space-y-1 text-xs">
+              <span className="text-slate-500 dark:text-gray-400 font-semibold">AI Microservice &amp; pgvector</span>
+              <p className={`text-base font-bold capitalize ${statusData?.aiService === "connected" ? "text-emerald-500" : "text-amber-500"}`}>
+                {statusData?.aiService || "unknown"}
+              </p>
+            </div>
+            <div className="p-4 rounded-2xl glass-card space-y-1 text-xs">
+              <span className="text-slate-500 dark:text-gray-400 font-semibold">LLM Provider Mode</span>
+              <p className={`text-base font-bold ${llm?.operating_mode === "full_ai" ? "text-emerald-500" : "text-amber-500"}`}>
+                {llm?.operating_mode || "deterministic_fallback"}
+              </p>
+              {llm?.provider && (
+                <p className="text-[11px] text-slate-400">
+                  {llm.provider} / {llm.model}
+                </p>
+              )}
+            </div>
+            <div className="p-4 rounded-2xl glass-card space-y-1 text-xs">
+              <span className="text-slate-500 dark:text-gray-400 font-semibold">Circuit Breaker</span>
+              <p className={`text-base font-bold ${llm?.circuit_open ? "text-rose-500" : "text-emerald-500"}`}>
+                {llm?.circuit_open ? "OPEN (Degraded)" : "Closed (Healthy)"}
+              </p>
+            </div>
+          </div>
+
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-5">
             <div className="p-6 rounded-2xl glass-card space-y-2">
               <span className="text-xs font-semibold text-slate-500 dark:text-gray-400 flex items-center gap-1.5">

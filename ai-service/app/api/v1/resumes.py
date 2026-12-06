@@ -1,12 +1,10 @@
 from fastapi import APIRouter, Depends, File, HTTPException, UploadFile, status
-from sqlalchemy import delete
 
-from app.db.models import Candidate, ResumeChunk
-from app.db.session import AsyncSessionLocal
 from app.middleware.auth import assert_user_owns, require_user_id
 from app.models.candidate import CandidateExtractionResult
 from app.services.candidate_extractor import candidate_extractor
 from app.services.parser import parser_service
+from app.services.vector_store import vector_store
 
 router = APIRouter(prefix="/resumes", tags=["Resumes"])
 
@@ -51,7 +49,7 @@ async def parse_resume_file(
             detail=f"Could not extract readable text from document: {'; '.join(warnings) if warnings else 'No text streams found.'}",
         )
 
-    res = candidate_extractor.extract_candidate_profile(
+    res = await candidate_extractor.extract_candidate_profile_async(
         text=raw_text,
         is_scanned=is_scanned,
         ocr_required=ocr_required,
@@ -67,7 +65,7 @@ async def extract_from_text(payload: dict):
     if not raw_text.strip():
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Text field cannot be empty.")
 
-    return candidate_extractor.extract_candidate_profile(text=raw_text)
+    return await candidate_extractor.extract_candidate_profile_async(text=raw_text)
 
 
 @router.delete("/candidate/{candidate_id}")
@@ -77,10 +75,8 @@ async def delete_candidate_data(
 ):
     """Permanently delete a candidate's resume chunks, embeddings, memories, and feedback."""
     owner_id = assert_user_owns(verified_user_id, candidate_id)
-    async with AsyncSessionLocal() as db:
-        res = await db.execute(delete(Candidate).where(Candidate.user_ref == owner_id))
-        await db.commit()
-    return {"status": "deleted", "candidate_id": owner_id, "records_removed": res.rowcount or 0}
+    removed = await vector_store.delete_candidate_account(owner_id)
+    return {"status": "deleted", "candidate_id": owner_id, "records_removed": removed}
 
 
 @router.delete("/candidate/{candidate_id}/document/{document_id}")
@@ -90,16 +86,6 @@ async def delete_candidate_document_chunks(
     verified_user_id: str = Depends(require_user_id),
 ):
     """Delete vector/RAG chunks for a single resume document belonging to the verified user."""
-    from sqlalchemy import select
-
     owner_id = assert_user_owns(verified_user_id, candidate_id)
-    async with AsyncSessionLocal() as db:
-        cand_subq = select(Candidate.id).where(Candidate.user_ref == owner_id)
-        res = await db.execute(
-            delete(ResumeChunk).where(
-                ResumeChunk.candidate_id.in_(cand_subq),
-                ResumeChunk.document_id == document_id,
-            )
-        )
-        await db.commit()
-    return {"status": "deleted", "candidate_id": owner_id, "document_id": document_id, "chunks_removed": res.rowcount or 0}
+    removed = await vector_store.delete_document_chunks(owner_id, document_id)
+    return {"status": "deleted", "candidate_id": owner_id, "document_id": document_id, "chunks_removed": removed}

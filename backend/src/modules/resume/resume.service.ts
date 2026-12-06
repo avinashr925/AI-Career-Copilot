@@ -43,6 +43,9 @@ export const resumeService = {
     let isScanned = false;
     let status: "pending" | "parsed" | "ocr_required" | "failed" = "parsed";
     let warnings: string[] = [];
+    let parsingConfidence = 0;
+    let missingFields: string[] = [];
+    let extractionMethod = "deterministic";
 
     const aiParsed = await resumeParserService.parseWithAIService(
       file.buffer,
@@ -56,14 +59,21 @@ export const resumeService = {
       parsedSections = aiParsed.sections;
       isScanned = aiParsed.isScanned;
       warnings = aiParsed.warnings;
+      parsingConfidence = aiParsed.parsingConfidence;
+      missingFields = aiParsed.missingFields;
+      extractionMethod = aiParsed.extractionMethod;
       if (aiParsed.ocrRequired) {
         status = "ocr_required";
       }
     } else {
       rawText = resumeParserService.extractTextFromBuffer(file.buffer, file.mimetype);
-      parsedSections = resumeParserService.parseTextToSections(rawText, user.name, user.email);
+      parsedSections = resumeParserService.parseTextToSections(rawText);
+      const detMeta = resumeParserService.computeConfidence(parsedSections, rawText);
+      parsingConfidence = detMeta.confidence;
+      missingFields = detMeta.missingFields;
       if (!rawText && file.mimetype !== "text/plain") {
-        warnings = ["AI parsing service was unavailable; binary document queued for parsing retry."];
+        status = "failed";
+        warnings = ["AI parsing service was unavailable; binary document could not be parsed."];
       }
     }
 
@@ -84,6 +94,9 @@ export const resumeService = {
       status,
       isScanned,
       warnings,
+      parsingConfidence,
+      missingFields,
+      extractionMethod,
     });
 
     recommendationService.invalidateUserCache(userId);
@@ -91,6 +104,9 @@ export const resumeService = {
     if (rawText.trim()) {
       await resumeQueueService.processResumeAsync(userId, resumeDoc._id.toString());
     }
+
+    // Re-fetch updated indexingStatus if rawText existed
+    const updatedResumeDoc = await Resume.findById(resumeDoc._id);
 
     user.onboarding.resumeFile = {
       key: stored.key,
@@ -104,7 +120,7 @@ export const resumeService = {
     }
     await user.save();
 
-    return resumeDoc;
+    return updatedResumeDoc || resumeDoc;
   },
 
   async getUserResumes(userId: string): Promise<IResume[]> {
@@ -143,12 +159,10 @@ export const resumeService = {
     }
 
     if (resume.rawText.trim()) {
-      await aiClientService
-        .indexResumeForRag(userId, resume._id.toString(), resume.rawText, resume.title)
-        .catch(() => {});
+      await resumeQueueService.processResumeAsync(userId, resume._id.toString());
     }
 
-    return resume;
+    return (await Resume.findById(resume._id)) || resume;
   },
 
   async downloadResumeStream(userId: string, resumeId: string): Promise<{ stream: Readable; meta: IResume["fileMeta"] }> {
@@ -176,6 +190,9 @@ export const resumeService = {
       if (latest) {
         latest.isPrimary = true;
         await latest.save();
+        if (latest.rawText.trim()) {
+          await resumeQueueService.processResumeAsync(userId, latest._id.toString());
+        }
         const user = await User.findById(userId);
         if (user) {
           user.onboarding.resumeFile = latest.fileMeta;
@@ -191,19 +208,59 @@ export const resumeService = {
     }
   },
 
-  async updateParsedSections(userId: string, resumeId: string, sections: Partial<IResume["parsedSections"]>): Promise<IResume> {
+  async updateParsedSections(userId: string, resumeId: string, sections: any): Promise<IResume> {
     const resume = await this.getResumeById(userId, resumeId);
+    if (sections.contactInfo !== undefined) {
+      resume.parsedSections.contactInfo = {
+        ...(resume.parsedSections.contactInfo || {}),
+        ...sections.contactInfo,
+      };
+    }
     if (sections.summary !== undefined) resume.parsedSections.summary = sections.summary;
     if (sections.skills !== undefined) resume.parsedSections.skills = sections.skills;
     if (sections.experience !== undefined) resume.parsedSections.experience = sections.experience;
-    if (sections.education !== undefined) resume.parsedSections.education = sections.education;
-    if (sections.projects !== undefined) resume.parsedSections.projects = sections.projects;
+    if (sections.education !== undefined) {
+      resume.parsedSections.education = sections.education.map((ed: any) => ({
+        ...ed,
+        graduationYear: ed.graduationYear ?? ed.year,
+      }));
+    }
+    if (sections.projects !== undefined) {
+      resume.parsedSections.projects = sections.projects.map((p: any) => ({
+        ...p,
+        link: p.link ?? p.url,
+      }));
+    }
     if (sections.certifications !== undefined) resume.parsedSections.certifications = sections.certifications;
+    if (sections.awards !== undefined) resume.parsedSections.awards = sections.awards;
+    if (sections.competitions !== undefined) resume.parsedSections.competitions = sections.competitions;
+    if (sections.publications !== undefined) resume.parsedSections.publications = sections.publications;
+
+    const meta = resumeParserService.computeConfidence(resume.parsedSections, resume.rawText || resume.parsedSections.summary || "");
+    resume.parsingConfidence = meta.confidence;
+    resume.missingFields = meta.missingFields;
     await resume.save();
 
     recommendationService.invalidateUserCache(userId);
 
     if (resume.isPrimary) {
+      // Sync canonical skills & profile fields to User.onboarding so onboarding/profile/jobs stay aligned
+      const user = await User.findById(userId);
+      if (user) {
+        if (sections.skills !== undefined) {
+          user.onboarding.skills = Array.from(new Set(sections.skills));
+        }
+        if (sections.contactInfo?.linkedin) user.onboarding.linkedinUrl = sections.contactInfo.linkedin;
+        if (sections.contactInfo?.website) user.onboarding.portfolioUrl = sections.contactInfo.website;
+        if (sections.education?.[0]) {
+          const ed = sections.education[0];
+          if (ed.institution) user.onboarding.college = ed.institution;
+          if (ed.degree) user.onboarding.degree = ed.degree;
+          if (ed.branch) user.onboarding.branch = ed.branch;
+        }
+        await user.save();
+      }
+
       const updatedText = [
         resume.rawText,
         resume.parsedSections.summary || "",
@@ -212,9 +269,24 @@ export const resumeService = {
         .filter(Boolean)
         .join("\n");
       if (updatedText.trim()) {
-        await aiClientService
-          .indexResumeForRag(userId, resume._id.toString(), updatedText, resume.title)
-          .catch(() => {});
+        try {
+          const idxRes = await aiClientService.indexResumeForRag(
+            userId,
+            resume._id.toString(),
+            updatedText,
+            resume.title,
+            { parsedSections: resume.parsedSections }
+          );
+          resume.indexingStatus = Number(idxRes?.chunks_indexed ?? 0) > 0 ? "indexed" : "failed";
+          resume.indexedChunksCount = Number(idxRes?.chunks_indexed ?? 0);
+          resume.indexingError = resume.indexingStatus === "indexed" ? undefined : "Zero chunks indexed";
+          resume.lastIndexedAt = new Date();
+          await resume.save();
+        } catch (err: any) {
+          resume.indexingStatus = "failed";
+          resume.indexingError = err?.message || "Re-indexing failed";
+          await resume.save();
+        }
       }
     }
 

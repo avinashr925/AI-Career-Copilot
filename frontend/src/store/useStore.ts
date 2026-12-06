@@ -38,6 +38,13 @@ interface UserProfile {
     hackerrankUsername?: string;
     shortTermGoal?: string;
     longTermGoal?: string;
+    resumeFile?: {
+      key?: string;
+      originalName: string;
+      mimeType?: string;
+      size: number;
+      uploadedAt: string;
+    };
     resume?: any;
   };
 }
@@ -123,14 +130,10 @@ export const useStore = create<AppState>((set, get) => ({
         set({ user: res.data.user });
       }
     } catch (err) {
-      // Try refresh token route
+      // Try refresh token route using the in-memory cookie/CSRF auth client
       try {
-        const refreshRes = await apiFetch<{ success: boolean; data: { accessToken: string } }>("/auth/refresh", {
-          method: "POST",
-        });
-        if (refreshRes.success && refreshRes.data?.accessToken) {
-          const newToken = refreshRes.data.accessToken;
-          localStorage.setItem("accessToken", newToken);
+        const newToken = await refreshAccessToken();
+        if (newToken) {
           set({ token: newToken });
           const retryRes = await apiFetch<{ success: boolean; data: { user: UserProfile } }>("/auth/me");
           if (retryRes.success && retryRes.data?.user) {
@@ -138,10 +141,10 @@ export const useStore = create<AppState>((set, get) => ({
             return;
           }
         }
-      } catch (refreshErr) {
+      } catch {
         console.warn("Refresh token invalid or missing");
       }
-      localStorage.removeItem("accessToken");
+      setAccessToken(null);
       set({ user: null, token: null });
       throw err;
     }

@@ -1,7 +1,7 @@
 import { resumeService } from "@modules/resume/resume.service";
+import { resumeQueueService } from "@modules/resume/services/resumeQueue.service";
 import { RagChat, IRagMessage } from "../models/RagChat.model";
 import { aiClientService } from "@modules/ai/aiClient.service";
-import { logger } from "@utils/logger";
 import { BadRequestError } from "@utils/AppError";
 import { v4 as uuidv4 } from "uuid";
 
@@ -16,16 +16,28 @@ export const ragEngineService = {
       throw new BadRequestError("Upload a primary resume before indexing.", "NO_PRIMARY_RESUME");
     }
 
-    return aiClientService.indexResumeForRag(
-      userId,
-      primaryResume._id.toString(),
-      primaryResume.rawText,
-      primaryResume.title
-    );
+    const result = await resumeQueueService.processResumeAsync(userId, primaryResume._id.toString());
+    if (result.status !== "indexed") {
+      throw new Error(result.error || "Resume indexing failed");
+    }
+    return {
+      status: "indexed",
+      candidate_id: userId,
+      document_id: primaryResume._id.toString(),
+      chunks_indexed: result.chunks_indexed,
+    };
   },
 
   async queryRag(userId: string, question: string) {
-    const aiRagResult = await aiClientService.queryRag(question, userId);
+    let primaryResumeId: string | undefined;
+    try {
+      const primary = await resumeService.getPrimaryResume(userId);
+      primaryResumeId = primary._id.toString();
+    } catch {
+      primaryResumeId = undefined;
+    }
+
+    const aiRagResult = await aiClientService.queryRag(question, userId, 4, primaryResumeId);
 
     const answerWithCitation: string = aiRagResult.answer;
     const sources = (aiRagResult.citations || []).map((c: any) => ({
@@ -63,8 +75,10 @@ export const ragEngineService = {
       answer: answerWithCitation,
       sources,
       citations: aiRagResult.citations || [],
+      retrieved_evidence: aiRagResult.retrieved_evidence || [],
       groundedness_score: aiRagResult.groundedness_score ?? 0,
       retrieval_confidence: aiRagResult.retrieval_confidence ?? 0,
+      index_status: aiRagResult.index_status || "unknown",
       timestamp: new Date().toISOString(),
     };
   },

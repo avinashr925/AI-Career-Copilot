@@ -39,6 +39,23 @@ def test_mmr_diversify_caps_company_count():
     assert "Beta" in companies
 
 
+def test_mmr_diversify_handles_pipeline_tuples_across_multiple_companies():
+    jobs = [
+        JobModel(job_id=f"id_{i}", company=comp, title=f"Role {i}", description="Python", required_skills=[], preferred_skills=[])
+        for i, comp in enumerate(["Stripe", "Stripe", "Stripe", "OpenAI", "Datadog", "Google"])
+    ]
+    tuple_items = [
+        ((j, None, 0.9 - i * 0.05, 0.8, 0.0), 0.9 - i * 0.05, [float(i == k) for k in range(6)])
+        for i, j in enumerate(jobs)
+    ]
+    res = mmr_diversify(tuple_items, max_per_company=2, limit=6)
+    # Must NOT get stuck at 2 jobs when obj is a tuple!
+    assert len(res) == 5
+    companies = [t[0].company for t, _ in res]
+    assert companies.count("Stripe") == 2
+    assert {"OpenAI", "Datadog", "Google"}.issubset(set(companies))
+
+
 @pytest.mark.asyncio
 async def test_search_pipeline_end_to_end_with_personalisation():
     await job_ingestion_service.seed_initial_jobs()
@@ -49,7 +66,8 @@ async def test_search_pipeline_end_to_end_with_personalisation():
         use_reranker=False,
     )
     assert res["ranking_version"] == RANKING_VERSION
-    assert res["total_matches"] >= 1
+    assert res["total_matches"] >= 3
+    assert len(res["jobs"]) >= 3
     first_job_id = res["jobs"][0]["job"]["job_id"]
 
     # Record dismiss feedback and verify job is filtered out on next search

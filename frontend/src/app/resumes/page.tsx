@@ -3,6 +3,7 @@
 import { useState, useRef } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { apiFetch, getAccessToken, getApiBaseUrl } from "@/lib/api";
+import { MarkdownRenderer } from "@/components/MarkdownRenderer";
 import {
   FileText,
   UploadCloud,
@@ -36,8 +37,15 @@ export default function ResumesPage() {
 
   // Section Editor modal state
   const [editResume, setEditResume] = useState<any | null>(null);
+  const [editName, setEditName] = useState("");
+  const [editEmail, setEditEmail] = useState("");
+  const [editPhone, setEditPhone] = useState("");
+  const [editLocation, setEditLocation] = useState("");
+  const [editLinkedin, setEditLinkedin] = useState("");
+  const [editGithub, setEditGithub] = useState("");
   const [editSummary, setEditSummary] = useState("");
   const [editSkillsText, setEditSkillsText] = useState("");
+  const [editCertsText, setEditCertsText] = useState("");
   const [editSaving, setEditSaving] = useState(false);
 
   // Version Compare panel state
@@ -173,9 +181,17 @@ export default function ResumesPage() {
   };
 
   const openSectionEditor = (resItem: any) => {
+    const c = resItem.parsedSections?.contactInfo || {};
     setEditResume(resItem);
+    setEditName(c.name || "");
+    setEditEmail(c.email || "");
+    setEditPhone(c.phone || "");
+    setEditLocation(c.location || "");
+    setEditLinkedin(c.linkedin || "");
+    setEditGithub(c.github || "");
     setEditSummary(resItem.parsedSections?.summary || "");
     setEditSkillsText((resItem.parsedSections?.skills || []).join(", "));
+    setEditCertsText((resItem.parsedSections?.certifications || []).join(", "));
   };
 
   const handleSaveSections = async (e: React.FormEvent) => {
@@ -188,11 +204,24 @@ export default function ResumesPage() {
         .split(",")
         .map((s) => s.trim())
         .filter(Boolean);
+      const certsArray = editCertsText
+        .split(",")
+        .map((s) => s.trim())
+        .filter(Boolean);
       await apiFetch(`/resumes/${editResume._id}/sections`, {
         method: "PATCH",
         body: JSON.stringify({
+          contactInfo: {
+            ...(editName.trim() ? { name: editName.trim() } : {}),
+            ...(editEmail.trim() ? { email: editEmail.trim() } : {}),
+            ...(editPhone.trim() ? { phone: editPhone.trim() } : {}),
+            ...(editLocation.trim() ? { location: editLocation.trim() } : {}),
+            ...(editLinkedin.trim() ? { linkedin: editLinkedin.trim() } : {}),
+            ...(editGithub.trim() ? { github: editGithub.trim() } : {}),
+          },
           summary: editSummary,
           skills: skillsArray,
+          certifications: certsArray,
         }),
       });
       setEditResume(null);
@@ -455,6 +484,20 @@ export default function ResumesPage() {
                         {resItem.status === "ocr_required" ? "OCR Required (Scanned)" : resItem.status || "parsed"}
                       </span>
                     </div>
+                    {typeof resItem.parsingConfidence === "number" && resItem.parsingConfidence > 0 && (
+                      <div className="flex justify-between text-slate-600 dark:text-gray-400">
+                        <span>Parsing Confidence:</span>
+                        <span className="font-semibold text-indigo-600 dark:text-indigo-400">
+                          {Math.round(resItem.parsingConfidence * 100)}%
+                        </span>
+                      </div>
+                    )}
+                    {Array.isArray(resItem.missingFields) && resItem.missingFields.length > 0 && (
+                      <div className="text-[10px] text-amber-600 dark:text-amber-400 truncate" title={resItem.missingFields.join(", ")}>
+                        Missing: {resItem.missingFields.slice(0, 3).join(", ")}
+                        {resItem.missingFields.length > 3 ? ` +${resItem.missingFields.length - 3}` : ""}
+                      </div>
+                    )}
                   </div>
 
                   {/* Actions Bar */}
@@ -660,6 +703,34 @@ export default function ResumesPage() {
 
             {/* Extracted Sections Preview */}
             <div className="space-y-4 text-xs">
+              {(typeof inspectResume.parsingConfidence === "number" || inspectResume.missingFields?.length > 0) && (
+                <div className="p-3 rounded-xl bg-indigo-50/60 dark:bg-indigo-950/30 border border-indigo-200 dark:border-indigo-800 space-y-1">
+                  <div className="flex items-center justify-between font-semibold text-indigo-800 dark:text-indigo-300">
+                    <span>Parsing Summary</span>
+                    {typeof inspectResume.parsingConfidence === "number" && (
+                      <span>Confidence: {Math.round(inspectResume.parsingConfidence * 100)}%</span>
+                    )}
+                  </div>
+                  {inspectResume.missingFields?.length > 0 && (
+                    <p className="text-[11px] text-amber-700 dark:text-amber-300">
+                      Missing fields (not fabricated): {inspectResume.missingFields.join(", ")}
+                    </p>
+                  )}
+                </div>
+              )}
+
+              {inspectResume.parsedSections?.contactInfo && (
+                <div className="p-3 rounded-xl bg-slate-50 dark:bg-gray-950 border border-slate-200 dark:border-gray-800 space-y-1">
+                  <span className="font-bold text-slate-700 dark:text-gray-300">Contact</span>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-1 text-[11px] text-slate-600 dark:text-gray-400">
+                    <span>Name: {inspectResume.parsedSections.contactInfo.name || "Not detected"}</span>
+                    <span>Email: {inspectResume.parsedSections.contactInfo.email || "Not detected"}</span>
+                    <span>Phone: {inspectResume.parsedSections.contactInfo.phone || "Not detected"}</span>
+                    <span>Location: {inspectResume.parsedSections.contactInfo.location || "Not detected"}</span>
+                  </div>
+                </div>
+              )}
+
               {inspectResume.parsedSections?.skills?.length > 0 && (
                 <div className="space-y-1.5">
                   <span className="font-bold text-slate-700 dark:text-gray-300">Extracted Skills</span>
@@ -668,6 +739,38 @@ export default function ResumesPage() {
                       <span key={s} className="px-2 py-0.5 rounded bg-indigo-50 dark:bg-indigo-950/50 border border-indigo-200 dark:border-indigo-800 text-indigo-700 dark:text-indigo-300">
                         {s}
                       </span>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {inspectResume.parsedSections?.education?.length > 0 && (
+                <div className="space-y-1.5">
+                  <span className="font-bold text-slate-700 dark:text-gray-300">Education</span>
+                  <div className="space-y-1.5">
+                    {inspectResume.parsedSections.education.map((ed: any, idx: number) => (
+                      <div key={idx} className="p-2.5 rounded-lg bg-slate-50 dark:bg-gray-950 border border-slate-200 dark:border-gray-800">
+                        <p className="font-semibold text-slate-900 dark:text-white">{ed.degree || "Degree"} {ed.branch ? `(${ed.branch})` : ""}</p>
+                        <p className="text-[11px] text-slate-500 dark:text-gray-400">
+                          {[ed.institution, ed.graduationYear || ed.year, ed.gpa ? `GPA: ${ed.gpa}` : null].filter(Boolean).join(" • ")}
+                        </p>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {inspectResume.parsedSections?.experience?.length > 0 && (
+                <div className="space-y-1.5">
+                  <span className="font-bold text-slate-700 dark:text-gray-300">Experience</span>
+                  <div className="space-y-1.5">
+                    {inspectResume.parsedSections.experience.map((ex: any, idx: number) => (
+                      <div key={idx} className="p-2.5 rounded-lg bg-slate-50 dark:bg-gray-950 border border-slate-200 dark:border-gray-800">
+                        <p className="font-semibold text-slate-900 dark:text-white">{ex.title} {ex.company ? `@ ${ex.company}` : ""}</p>
+                        <p className="text-[11px] text-slate-500 dark:text-gray-400">
+                          {[ex.startDate, ex.endDate].filter(Boolean).join(" – ") || "Dates unspecified"}
+                        </p>
+                      </div>
                     ))}
                   </div>
                 </div>
@@ -717,13 +820,40 @@ export default function ResumesPage() {
               </button>
             </div>
 
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+              <div className="space-y-1">
+                <label htmlFor="edit-resume-name" className="font-semibold text-slate-700 dark:text-gray-300">Full Name</label>
+                <input id="edit-resume-name" type="text" value={editName} onChange={(e) => setEditName(e.target.value)} className="w-full bg-slate-50 dark:bg-gray-950 border border-slate-200 dark:border-gray-800 rounded-xl px-3 py-2 text-slate-900 dark:text-white" />
+              </div>
+              <div className="space-y-1">
+                <label htmlFor="edit-resume-email" className="font-semibold text-slate-700 dark:text-gray-300">Email</label>
+                <input id="edit-resume-email" type="email" value={editEmail} onChange={(e) => setEditEmail(e.target.value)} className="w-full bg-slate-50 dark:bg-gray-950 border border-slate-200 dark:border-gray-800 rounded-xl px-3 py-2 text-slate-900 dark:text-white" />
+              </div>
+              <div className="space-y-1">
+                <label htmlFor="edit-resume-phone" className="font-semibold text-slate-700 dark:text-gray-300">Phone</label>
+                <input id="edit-resume-phone" type="text" value={editPhone} onChange={(e) => setEditPhone(e.target.value)} className="w-full bg-slate-50 dark:bg-gray-950 border border-slate-200 dark:border-gray-800 rounded-xl px-3 py-2 text-slate-900 dark:text-white" />
+              </div>
+              <div className="space-y-1">
+                <label htmlFor="edit-resume-location" className="font-semibold text-slate-700 dark:text-gray-300">Location</label>
+                <input id="edit-resume-location" type="text" value={editLocation} onChange={(e) => setEditLocation(e.target.value)} className="w-full bg-slate-50 dark:bg-gray-950 border border-slate-200 dark:border-gray-800 rounded-xl px-3 py-2 text-slate-900 dark:text-white" />
+              </div>
+              <div className="space-y-1">
+                <label htmlFor="edit-resume-linkedin" className="font-semibold text-slate-700 dark:text-gray-300">LinkedIn URL</label>
+                <input id="edit-resume-linkedin" type="text" value={editLinkedin} onChange={(e) => setEditLinkedin(e.target.value)} className="w-full bg-slate-50 dark:bg-gray-950 border border-slate-200 dark:border-gray-800 rounded-xl px-3 py-2 text-slate-900 dark:text-white" />
+              </div>
+              <div className="space-y-1">
+                <label htmlFor="edit-resume-github" className="font-semibold text-slate-700 dark:text-gray-300">GitHub URL</label>
+                <input id="edit-resume-github" type="text" value={editGithub} onChange={(e) => setEditGithub(e.target.value)} className="w-full bg-slate-50 dark:bg-gray-950 border border-slate-200 dark:border-gray-800 rounded-xl px-3 py-2 text-slate-900 dark:text-white" />
+              </div>
+            </div>
+
             <div className="space-y-1.5 text-xs">
               <label htmlFor="edit-resume-summary" className="font-semibold text-slate-700 dark:text-gray-300">
                 Professional Summary
               </label>
               <textarea
                 id="edit-resume-summary"
-                rows={4}
+                rows={3}
                 value={editSummary}
                 onChange={(e) => setEditSummary(e.target.value)}
                 className="w-full bg-slate-50 dark:bg-gray-950 border border-slate-200 dark:border-gray-800 rounded-xl p-3 text-slate-900 dark:text-white"
@@ -740,6 +870,19 @@ export default function ResumesPage() {
                 value={editSkillsText}
                 onChange={(e) => setEditSkillsText(e.target.value)}
                 className="w-full bg-slate-50 dark:bg-gray-950 border border-slate-200 dark:border-gray-800 rounded-xl p-3 text-slate-900 dark:text-white"
+              />
+            </div>
+
+            <div className="space-y-1.5 text-xs">
+              <label htmlFor="edit-resume-certs" className="font-semibold text-slate-700 dark:text-gray-300">
+                Certifications (comma-separated)
+              </label>
+              <input
+                id="edit-resume-certs"
+                type="text"
+                value={editCertsText}
+                onChange={(e) => setEditCertsText(e.target.value)}
+                className="w-full bg-slate-50 dark:bg-gray-950 border border-slate-200 dark:border-gray-800 rounded-xl px-3 py-2 text-slate-900 dark:text-white"
               />
             </div>
 
@@ -813,30 +956,37 @@ export default function ResumesPage() {
                 <p className="text-[11px] text-slate-500 dark:text-gray-400">
                   Suggestions strictly preserve your verified resume history without fabricating new experience.
                 </p>
-                {tailorResult.tailored_summary && (
+                {tailorResult.tailoring_advice && (
                   <div>
-                    <p className="font-bold text-indigo-600 dark:text-indigo-400 mb-1">Suggested Tailored Summary</p>
-                    <p className="text-slate-700 dark:text-gray-300 leading-relaxed">{tailorResult.tailored_summary}</p>
+                    <p className="font-bold text-indigo-600 dark:text-indigo-400 mb-1">Tailoring Guidance</p>
+                    <MarkdownRenderer content={tailorResult.tailoring_advice} />
                   </div>
                 )}
-                {Array.isArray(tailorResult.missing_keywords) && tailorResult.missing_keywords.length > 0 && (
-                  <div>
-                    <p className="font-bold text-amber-600 dark:text-amber-400 mb-1">Missing Role Keywords (add only if genuinely known)</p>
+                {Array.isArray(tailorResult.suggestions) && tailorResult.suggestions.length > 0 && (
+                  <ul className="list-disc pl-5 space-y-1 text-slate-700 dark:text-gray-300">
+                    {tailorResult.suggestions.map((s: string, idx: number) => (
+                      <li key={idx}>{s}</li>
+                    ))}
+                  </ul>
+                )}
+                {tailorResult.message && !tailorResult.tailoring_advice && (
+                  <p className="text-amber-600 dark:text-amber-400">{tailorResult.message}</p>
+                )}
+                {Array.isArray(tailorResult.citations) && tailorResult.citations.length > 0 && (
+                  <div className="pt-2 border-t border-slate-200 dark:border-gray-800 space-y-1">
+                    <p className="font-semibold text-slate-700 dark:text-gray-300">Cited Resume Evidence</p>
                     <div className="flex flex-wrap gap-1.5">
-                      {tailorResult.missing_keywords.map((kw: string) => (
-                        <span key={kw} className="px-2 py-0.5 rounded bg-amber-50 dark:bg-amber-950/50 border border-amber-200 dark:border-amber-800">
-                          {kw}
+                      {tailorResult.citations.map((c: any, idx: number) => (
+                        <span
+                          key={idx}
+                          title={c.snippet}
+                          className="px-2 py-0.5 rounded bg-indigo-50 dark:bg-indigo-950/60 border border-indigo-200 dark:border-indigo-800 text-indigo-700 dark:text-indigo-300"
+                        >
+                          [{idx + 1}] {c.section || c.source_name || "Resume"}
                         </span>
                       ))}
                     </div>
                   </div>
-                )}
-                {tailorResult.recommendations && (
-                  <pre className="whitespace-pre-wrap text-slate-700 dark:text-gray-300 font-sans">
-                    {typeof tailorResult.recommendations === "string"
-                      ? tailorResult.recommendations
-                      : JSON.stringify(tailorResult.recommendations, null, 2)}
-                  </pre>
                 )}
               </div>
             )}

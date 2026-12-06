@@ -7,13 +7,40 @@ const SKILL_KEYWORDS = [
   "Python", "FastAPI", "Django", "Flask", "Java", "Spring Boot", "C++", "C#", "Go", "Rust",
   "PostgreSQL", "MongoDB", "Redis", "MySQL", "DynamoDB", "GraphQL", "REST API",
   "Docker", "Kubernetes", "AWS", "GCP", "Azure", "CI/CD", "Terraform",
-  "Tailwind CSS", "Redux", "Zustand", "Jest", "PyTest", "Cypress", "Kafka",
+  "Tailwind CSS", "Redux", "Zustand", "Jest", "PyTest", "Cypress", "Playwright", "Git", "Kafka",
   "Machine Learning", "Deep Learning", "PyTorch", "TensorFlow", "Scikit-Learn",
-  "LLMs", "LangChain", "RAG", "FAISS", "Vector DB", "Microservices", "System Design"
+  "LLMs", "LangChain", "RAG", "FAISS", "Vector DB", "Microservices", "System Design",
 ];
 
 function escapeRegex(str: string): string {
   return str.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function computeDeterministicConfidence(sections: IResumeSection, rawText: string): {
+  confidence: number;
+  missingFields: string[];
+} {
+  const missingFields: string[] = [];
+  if (!sections.contactInfo?.name) missingFields.push("contact.name");
+  if (!sections.contactInfo?.email) missingFields.push("contact.email");
+  if (!sections.contactInfo?.phone) missingFields.push("contact.phone");
+  if (!sections.contactInfo?.location) missingFields.push("contact.location");
+  if (!sections.summary) missingFields.push("summary");
+  if (!sections.skills?.length) missingFields.push("skills");
+  if (!sections.education?.length) missingFields.push("education");
+  if (!sections.experience?.length) missingFields.push("experience");
+  if (!sections.projects?.length) missingFields.push("projects");
+
+  let score = 0;
+  if (sections.contactInfo?.email || sections.contactInfo?.name) score += 0.25;
+  if (sections.skills?.length >= 3) score += 0.25;
+  else if (sections.skills?.length) score += 0.1;
+  if (sections.education?.length) score += 0.2;
+  if (sections.experience?.length) score += 0.2;
+  if (sections.projects?.length) score += 0.1;
+  if (!rawText.trim()) score = 0;
+
+  return { confidence: Math.round(score * 100) / 100, missingFields };
 }
 
 export const resumeParserService = {
@@ -42,9 +69,12 @@ export const resumeParserService = {
     isScanned: boolean;
     ocrRequired: boolean;
     warnings: string[];
+    parsingConfidence: number;
+    missingFields: string[];
+    extractionMethod: string;
   } | null> {
     try {
-      const aiResult: AIParsingResult & { raw_text?: string } = await aiClientService.parseResumeFile(
+      const aiResult: AIParsingResult = await aiClientService.parseResumeFile(
         buffer,
         filename,
         mimeType,
@@ -55,34 +85,45 @@ export const resumeParserService = {
       const sections: IResumeSection = {
         contactInfo: {
           name: profile.contact.name || undefined,
-          email: profile.contact.email,
-          phone: profile.contact.phone,
-          linkedin: profile.contact.linkedin,
-          github: profile.contact.github,
-          website: profile.contact.portfolio,
+          email: profile.contact.email || undefined,
+          phone: profile.contact.phone || undefined,
+          location: profile.contact.location || undefined,
+          linkedin: profile.contact.linkedin || undefined,
+          github: profile.contact.github || undefined,
+          website: profile.contact.portfolio || undefined,
         },
-        summary: profile.summary,
+        summary: profile.summary || "",
         skills: profile.skills.map((s) => s.canonical_name),
         experience: profile.experience.map((e) => ({
           title: e.title,
           company: e.company,
+          location: e.location,
           startDate: e.start_date,
           endDate: e.end_date,
           description: e.responsibilities,
+          achievements: e.achievements || e.quantified_impact || [],
         })),
         education: profile.education.map((ed) => ({
           degree: ed.degree,
           institution: ed.institution,
+          branch: ed.branch,
+          startYear: ed.start_year,
           graduationYear: ed.graduation_year,
           gpa: ed.gpa,
+          relevantCoursework: ed.relevant_coursework || [],
         })),
         projects: profile.projects.map((p) => ({
           name: p.name,
           description: p.description,
           technologies: p.technologies,
           link: p.url,
+          contributions: p.contributions || p.highlights || [],
+          metrics: p.metrics || [],
         })),
         certifications: profile.certifications || [],
+        awards: profile.awards || [],
+        competitions: profile.competitions || [],
+        publications: profile.publications || [],
       };
 
       const synthesizedText = [
@@ -98,12 +139,17 @@ export const resumeParserService = {
         .join("\n");
 
       const rawText = (aiResult.raw_text || "").trim() || synthesizedText;
+      const fallbackMeta = computeDeterministicConfidence(sections, rawText);
+
       return {
         rawText,
         sections,
         isScanned: Boolean(aiResult.is_scanned),
         ocrRequired: Boolean(aiResult.ocr_required),
         warnings: aiResult.warnings || [],
+        parsingConfidence: aiResult.parsing_confidence ?? fallbackMeta.confidence,
+        missingFields: aiResult.missing_fields ?? fallbackMeta.missingFields,
+        extractionMethod: aiResult.extraction_method || "deterministic",
       };
     } catch (err) {
       logger.warn({ msg: "AI microservice parse unavailable; using deterministic non-fabricating fallback", err });
@@ -112,13 +158,14 @@ export const resumeParserService = {
   },
 
   /**
-   * Deterministic section extractor for plain text — never fabricates missing experience, education, or dates.
+   * Deterministic section extractor for plain text — never fabricates missing contact,
+   * experience, education, or dates.
    */
-  parseTextToSections(rawText: string, fallbackName?: string, fallbackEmail?: string): IResumeSection {
+  parseTextToSections(rawText: string): IResumeSection {
     const lines = rawText.split("\n").map((l) => l.trim()).filter(Boolean);
 
     const emailMatch = rawText.match(/[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/);
-    const email = emailMatch ? emailMatch[0] : fallbackEmail;
+    const email = emailMatch ? emailMatch[0] : undefined;
 
     const phoneMatch = rawText.match(/(\+?\d{1,3}[-.\s]?)?\(?\d{3}\)?[-.\s]?\d{3}[-.\s]?\d{4}/);
     const phone = phoneMatch ? phoneMatch[0] : undefined;
@@ -173,20 +220,36 @@ export const resumeParserService = {
       }
     }
 
+    const candidateName =
+      lines[0] &&
+      lines[0].length < 45 &&
+      !lines[0].includes("@") &&
+      !lines[0].includes("http") &&
+      !/^(summary|skills|experience|education|projects)/i.test(lines[0])
+        ? lines[0]
+        : undefined;
+
     return {
       contactInfo: {
-        name: lines[0] && lines[0].length < 40 ? lines[0] : fallbackName,
+        name: candidateName,
         email,
         phone,
         linkedin: linkedinMatch ? `https://${linkedinMatch[0]}` : undefined,
         github: githubMatch ? `https://${githubMatch[0]}` : undefined,
       },
-      summary: lines.find((l) => l.length > 40) || "",
+      summary: "",
       skills: Array.from(foundSkills),
       experience,
       education,
       projects,
       certifications: [],
+      awards: [],
+      competitions: [],
+      publications: [],
     };
+  },
+
+  computeConfidence(sections: IResumeSection, rawText: string) {
+    return computeDeterministicConfidence(sections, rawText);
   },
 };

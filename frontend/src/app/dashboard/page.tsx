@@ -75,8 +75,8 @@ export default function DashboardPage() {
   const wishlistCount = applications.filter((a: any) => a.status === "wishlist").length;
 
   const primaryName = primaryResume?.fileMeta?.originalName || primaryResume?.fileName;
-  const matchedSkills: string[] = skillGap?.matchedSkills || [];
-  const missingSkills: string[] = skillGap?.missingSkills || [];
+  const matchedSkills: string[] = skillGap?.existingSkills || skillGap?.matchedSkills || [];
+  const missingSkills: string[] = skillGap?.missingMandatorySkills || skillGap?.missingSkills || [];
   const userSkills: string[] = onboarding?.skills || [];
 
   // Personalized Greeting

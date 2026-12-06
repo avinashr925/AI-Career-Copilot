@@ -228,12 +228,18 @@ CI ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) runs `pytest`, the e
 
 ## Documentation
 
+- [`docs/REMEDIATION_AUDIT.md`](docs/REMEDIATION_AUDIT.md) — Production reliability audit, root causes, fixes, and test proofs
 - [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) — System design and service boundaries
+- [`docs/RAG_DESIGN.md`](docs/RAG_DESIGN.md) — Resume chunking, hybrid retrieval (RRF), version isolation, and grounded citations
+- [`docs/RESUME_PARSING.md`](docs/RESUME_PARSING.md) — Column-aware PDF/DOCX/TXT extraction, OCR fallback, and canonical profile schema
+- [`docs/JOB_DATA_PROVENANCE.md`](docs/JOB_DATA_PROVENANCE.md) — Live ATS ingestion, lifecycle provenance, and MMR diversification
+- [`docs/AI_EVALUATION.md`](docs/AI_EVALUATION.md) — Retrieval/RAG evaluation metrics and test isolation scope
+- [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md) — Environment configuration, migrations, and Compose topology
+- [`docs/KNOWN_LIMITATIONS.md`](docs/KNOWN_LIMITATIONS.md) — Honest operational constraints and fallback behaviors
 - [`docs/DATABASE.md`](docs/DATABASE.md) — Schema, index rationale, and `EXPLAIN ANALYZE` plans
 - [`docs/AGENT_DESIGN.md`](docs/AGENT_DESIGN.md) — Tooling, memory, safety limits, and SSE protocol
 - [`docs/RETRIEVAL_AND_RANKING.md`](docs/RETRIEVAL_AND_RANKING.md) — Hybrid retrieval, RRF, reranking, and 6-signal scoring
 - [`docs/EVAL_LOG.md`](docs/EVAL_LOG.md) — Evaluation methodology and experiment history
-- [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md) — Deployment guide
 - [`docs/INTERVIEW_NOTES.md`](docs/INTERVIEW_NOTES.md) — Engineering design notes
 
 ---

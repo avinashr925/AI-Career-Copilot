@@ -2,9 +2,10 @@ import pytest
 
 from app.models.agent import AgentChatRequest
 from app.services.agent import agent_orchestrator
+from app.services.agent_sessions import agent_session_service
 from app.services.agent_tools import TOOL_SCHEMAS, ValidatedToolExecutor
 from app.services.job_ingestion import job_ingestion_service
-from app.services.llm_client import LLMResponse, LLMStreamEvent, LLMToolCall, llm_client
+from app.services.llm_client import LLMProviderError, LLMResponse, LLMStreamEvent, LLMToolCall, llm_client
 
 
 def test_agent_has_all_12_phase3_tools():
@@ -112,3 +113,37 @@ async def test_agent_sse_stream_emits_events(monkeypatch):
     joined = "".join(events)
     assert "event: token" in joined
     assert "event: done" in joined
+
+
+@pytest.mark.asyncio
+async def test_agent_persists_session_turn_and_handles_provider_error(monkeypatch):
+    monkeypatch.setattr(llm_client, "is_configured", lambda: True)
+
+    saved_turns = []
+
+    async def fake_append(**kwargs):
+        saved_turns.append(kwargs)
+        return "sess-12345"
+
+    async def fake_complete(messages, **kwargs):
+        return LLMResponse(content="Here is a structured technical answer.", tool_calls=[], token_in=25, token_out=15)
+
+    monkeypatch.setattr(agent_session_service, "ensure_and_append_turn", fake_append)
+    monkeypatch.setattr(llm_client, "complete", fake_complete)
+
+    resp = await agent_orchestrator.run_agent_turn(
+        AgentChatRequest(message="Explain consistent hashing", candidate_id="cand_sess_1")
+    )
+    assert resp.session_id == "sess-12345"
+    assert len(saved_turns) == 1
+    assert saved_turns[0]["assistant_message"] == "Here is a structured technical answer."
+
+    async def failing_stream(messages, **kwargs):
+        raise LLMProviderError("Provider returned HTTP 503")
+        yield  # pragma: no cover
+
+    monkeypatch.setattr(llm_client, "stream", failing_stream)
+    events = [chunk async for chunk in agent_orchestrator.run_agent_stream(AgentChatRequest(message="Hi"))]
+    joined = "".join(events)
+    assert "LLM_PROVIDER_ERROR" in joined
+

@@ -46,6 +46,20 @@ class CrossEncoderReranker:
             return None
 
 
+def _extract_company(obj: Any) -> str:
+    """Safely extract company name from a JobModel, JobMatchResult, dict, or pipeline tuple."""
+    if isinstance(obj, (tuple, list)) and obj:
+        return _extract_company(obj[0])
+    if isinstance(obj, dict):
+        if obj.get("company"):
+            return str(obj["company"])
+        nested = obj.get("job")
+        if isinstance(nested, dict) and nested.get("company"):
+            return str(nested["company"])
+    comp = getattr(obj, "company", None) or getattr(getattr(obj, "job", None), "company", "")
+    return str(comp or "")
+
+
 def mmr_diversify(
     items: List[Tuple[Any, float, List[float]]],
     *,
@@ -73,9 +87,8 @@ def mmr_diversify(
         best_mmr = float("-inf")
 
         for idx, (obj, rel_score, vec) in enumerate(remaining):
-            comp = getattr(obj, "company", None) or getattr(getattr(obj, "job", None), "company", "")
-            comp_key = str(comp).lower()
-            if max_per_company > 0 and company_counts.get(comp_key, 0) >= max_per_company:
+            comp_key = _extract_company(obj).strip().lower()
+            if max_per_company > 0 and comp_key and company_counts.get(comp_key, 0) >= max_per_company:
                 continue
 
             if not selected:
@@ -100,9 +113,9 @@ def mmr_diversify(
             break
 
         chosen_obj, chosen_score, chosen_vec = remaining.pop(best_idx)
-        comp = getattr(chosen_obj, "company", None) or getattr(getattr(chosen_obj, "job", None), "company", "")
-        comp_key = str(comp).lower()
-        company_counts[comp_key] = company_counts.get(comp_key, 0) + 1
+        comp_key = _extract_company(chosen_obj).strip().lower()
+        if comp_key:
+            company_counts[comp_key] = company_counts.get(comp_key, 0) + 1
         selected.append((chosen_obj, chosen_score, chosen_vec))
 
     return [(obj, score) for obj, score, _ in selected]

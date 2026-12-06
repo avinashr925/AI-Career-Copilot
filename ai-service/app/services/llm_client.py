@@ -27,17 +27,13 @@ from app.db.session import AsyncSessionLocal
 logger = logging.getLogger(__name__)
 T = TypeVar("T", bound=BaseModel)
 
-# Approximate per-1M token pricing (USD) for telemetry
+# Verified per-1M token pricing (USD) for telemetry
 PRICING_PER_1M: Dict[str, tuple[float, float]] = {
-    "gpt-5-mini": (0.25, 2.00),
     "gpt-4o-mini": (0.15, 0.60),
     "gpt-4o": (2.50, 10.00),
-    "claude-haiku-5-5": (0.10, 0.50),
-    "claude-sonnet-5-5": (2.00, 10.00),
+    "gpt-4.1-mini": (0.40, 1.60),
     "claude-3-5-sonnet-20241022": (3.00, 15.00),
     "claude-3-5-haiku-20241022": (0.80, 4.00),
-    "gemini-3-flash-preview": (0.50, 3.00),
-    "gemini-3.1-flash-lite": (0.075, 0.30),
     "gemini-2.5-flash": (0.30, 2.50),
     "gemini-2.0-flash": (0.10, 0.40),
     "gemini-1.5-flash": (0.075, 0.30),
@@ -45,9 +41,10 @@ PRICING_PER_1M: Dict[str, tuple[float, float]] = {
 
 
 def redact_pii(text: str) -> str:
-    """Redact emails and phone numbers before logging."""
+    """Redact emails, phone numbers, and URL query keys before logging."""
     text = re.sub(r"[\w.+-]+@[\w-]+\.[\w.-]+", "[REDACTED_EMAIL]", text)
     text = re.sub(r"\+?\d[\d\s\-().]{7,}\d", "[REDACTED_PHONE]", text)
+    text = re.sub(r"([?&]key=)[^&\s\"']+", r"\1[REDACTED_KEY]", text)
     return text
 
 
@@ -85,13 +82,62 @@ class LLMStreamEvent:
 
 
 class LLMNotConfiguredError(RuntimeError):
-    """Raised when no LLM provider API key is configured."""
+    """Raised when no valid LLM provider API key is configured for the selected mode."""
+
+
+class LLMProviderError(RuntimeError):
+    """Raised when the configured LLM provider fails or is circuit-broken."""
 
 
 class LLMClient:
-    def __init__(self, timeout_sec: float = 30.0) -> None:
+    CIRCUIT_FAILURE_THRESHOLD = 3
+    CIRCUIT_COOLDOWN_SEC = 30.0
+
+    def __init__(self, timeout_sec: float = 25.0) -> None:
         self.timeout_sec = timeout_sec
         self._client: Optional[httpx.AsyncClient] = None
+        self._cb_state: Dict[str, Dict[str, Any]] = {}
+
+    def _default_model_for(self, provider: str) -> str:
+        override = (getattr(settings, "LLM_MODEL", None) or "").strip()
+        if override:
+            return override
+        if provider == "openai":
+            return getattr(settings, "OPENAI_MODEL", "gpt-4o-mini") or "gpt-4o-mini"
+        if provider == "anthropic":
+            return getattr(settings, "ANTHROPIC_MODEL", "claude-3-5-haiku-20241022") or "claude-3-5-haiku-20241022"
+        return getattr(settings, "GEMINI_MODEL", "gemini-2.5-flash") or "gemini-2.5-flash"
+
+    def _is_circuit_open(self, provider: str) -> bool:
+        st = self._cb_state.get(provider)
+        if not st:
+            return False
+        opened_until = st.get("opened_until", 0.0)
+        if opened_until and time.monotonic() < opened_until:
+            return True
+        if opened_until and time.monotonic() >= opened_until:
+            # Cooldown expired: allow half-open trial
+            st["opened_until"] = 0.0
+            st["failures"] = max(0, self.CIRCUIT_FAILURE_THRESHOLD - 1)
+        return False
+
+    def _record_success(self, provider: str) -> None:
+        self._cb_state[provider] = {"failures": 0, "opened_until": 0.0, "last_error": None}
+
+    def _record_failure(self, provider: str, error: str) -> None:
+        st = self._cb_state.setdefault(provider, {"failures": 0, "opened_until": 0.0, "last_error": None})
+        st["failures"] = int(st.get("failures", 0)) + 1
+        st["last_error"] = redact_pii(error)[:240]
+        if st["failures"] >= self.CIRCUIT_FAILURE_THRESHOLD:
+            st["opened_until"] = time.monotonic() + self.CIRCUIT_COOLDOWN_SEC
+            logger.warning(
+                json.dumps({
+                    "event": "llm_circuit_opened",
+                    "provider": provider,
+                    "failures": st["failures"],
+                    "cooldown_sec": self.CIRCUIT_COOLDOWN_SEC,
+                })
+            )
 
     def _get_client(self) -> httpx.AsyncClient:
         if self._client is None or self._client.is_closed:
@@ -107,21 +153,33 @@ class LLMClient:
             self._client = None
 
     def resolve_provider(self) -> tuple[str, str, str]:
-        """Return (provider, api_key, default_model) from settings."""
-        pref = (settings.LLM_PROVIDER or "auto").lower()
-        if pref == "openai" and settings.OPENAI_API_KEY:
-            return "openai", settings.OPENAI_API_KEY, "gpt-4o-mini"
-        if pref == "anthropic" and settings.ANTHROPIC_API_KEY:
-            return "anthropic", settings.ANTHROPIC_API_KEY, "claude-3-5-haiku-20241022"
-        if pref == "gemini" and settings.GEMINI_API_KEY:
-            return "gemini", settings.GEMINI_API_KEY, "gemini-3.1-flash-lite"
+        """
+        Return (provider, api_key, default_model) from settings.
+        If an explicit LLM_PROVIDER is set (not 'auto'), never silently switch to another provider.
+        """
+        pref = (settings.LLM_PROVIDER or "auto").strip().lower()
+        explicit_keys = {
+            "openai": (settings.OPENAI_API_KEY or "").strip(),
+            "anthropic": (settings.ANTHROPIC_API_KEY or "").strip(),
+            "gemini": (settings.GEMINI_API_KEY or "").strip(),
+        }
 
-        if settings.OPENAI_API_KEY:
-            return "openai", settings.OPENAI_API_KEY, "gpt-4o-mini"
-        if settings.ANTHROPIC_API_KEY:
-            return "anthropic", settings.ANTHROPIC_API_KEY, "claude-3-5-haiku-20241022"
-        if settings.GEMINI_API_KEY:
-            return "gemini", settings.GEMINI_API_KEY, "gemini-3.1-flash-lite"
+        if pref in explicit_keys:
+            key = explicit_keys[pref]
+            if not key:
+                raise LLMNotConfiguredError(
+                    f"LLM_PROVIDER is set to '{pref}', but its API key is not configured."
+                )
+            return pref, key, self._default_model_for(pref)
+
+        if pref not in ("auto", ""):
+            raise LLMNotConfiguredError(
+                f"Unsupported LLM_PROVIDER '{pref}'. Expected one of: auto, openai, anthropic, gemini."
+            )
+
+        for cand in ("gemini", "openai", "anthropic"):
+            if explicit_keys[cand]:
+                return cand, explicit_keys[cand], self._default_model_for(cand)
 
         raise LLMNotConfiguredError(
             "No LLM API key configured. Set OPENAI_API_KEY, ANTHROPIC_API_KEY, or GEMINI_API_KEY."
@@ -133,6 +191,34 @@ class LLMClient:
             return True
         except LLMNotConfiguredError:
             return False
+
+    def get_status(self) -> Dict[str, Any]:
+        """Return non-secret LLM provider & circuit-breaker diagnostics and operating mode."""
+        try:
+            provider, _key, model = self.resolve_provider()
+            st = self._cb_state.get(provider, {})
+            circuit_open = self._is_circuit_open(provider)
+            return {
+                "configured": True,
+                "operating_mode": "partial" if circuit_open else "full_ai",
+                "provider": provider,
+                "model": model,
+                "circuit_open": circuit_open,
+                "consecutive_failures": int(st.get("failures", 0)),
+                "last_error": st.get("last_error"),
+                "error": "Circuit breaker open due to recent provider errors." if circuit_open else None,
+            }
+        except LLMNotConfiguredError as exc:
+            return {
+                "configured": False,
+                "operating_mode": "deterministic_fallback",
+                "provider": None,
+                "model": None,
+                "circuit_open": False,
+                "consecutive_failures": 0,
+                "last_error": None,
+                "error": str(exc),
+            }
 
     async def _log_llm_call(
         self,
@@ -168,28 +254,40 @@ class LLMClient:
             logger.debug("Skipping llm_calls DB log (DB may be offline in unit tests): %s", exc)
 
     async def _post_with_retry(
-        self, client: httpx.AsyncClient, url: str, headers: Dict[str, str], payload: Dict[str, Any], max_retries: int = 5
+        self, client: httpx.AsyncClient, url: str, headers: Dict[str, str], payload: Dict[str, Any], max_retries: int = 2
     ) -> Dict[str, Any]:
         last_exc: Optional[Exception] = None
         for attempt in range(max_retries + 1):
             try:
                 resp = await client.post(url, headers=headers, json=payload, timeout=self.timeout_sec)
+                if resp.status_code in (400, 401, 403, 404):
+                    detail = ""
+                    try:
+                        body = resp.json()
+                        detail = str((body.get("error") or {}).get("message") or body)[:200]
+                    except Exception:
+                        detail = resp.text[:200]
+                    raise LLMProviderError(f"LLM API returned HTTP {resp.status_code}: {redact_pii(detail)}")
                 if resp.status_code in (429, 500, 502, 503, 504) and attempt < max_retries:
                     if resp.status_code == 429:
                         ra = resp.headers.get("Retry-After")
-                        delay = float(ra) if ra and ra.isdigit() else (6.0 * (attempt + 1) + random.uniform(0.5, 2.0))
+                        delay = min(5.0, float(ra)) if ra and ra.isdigit() else min(4.0, (1.5 * (attempt + 1)) + random.uniform(0.1, 0.5))
                     else:
-                        delay = (3.0 * (attempt + 1)) + random.uniform(0.2, 1.0)
+                        delay = min(4.0, (1.0 * (attempt + 1)) + random.uniform(0.1, 0.4))
                     await asyncio.sleep(delay)
                     continue
                 resp.raise_for_status()
                 return resp.json()
-            except (httpx.TimeoutException, httpx.TransportError) as exc:
-                last_exc = exc
-                if attempt < max_retries:
-                    await asyncio.sleep((1.5 ** attempt) + random.uniform(0.1, 0.5))
-                    continue
+            except LLMProviderError:
                 raise
+            except (httpx.TimeoutException, httpx.TransportError, httpx.HTTPStatusError) as exc:
+                last_exc = LLMProviderError(redact_pii(str(exc)))
+                if isinstance(exc, httpx.HTTPStatusError) and exc.response is not None and exc.response.status_code not in (429, 500, 502, 503, 504):
+                    raise last_exc from exc
+                if attempt < max_retries:
+                    await asyncio.sleep(min(3.0, (1.0 * (attempt + 1)) + random.uniform(0.1, 0.3)))
+                    continue
+                raise last_exc from exc
         assert last_exc is not None
         raise last_exc
 
@@ -205,6 +303,8 @@ class LLMClient:
         session_id: Optional[uuid.UUID] = None,
     ) -> LLMResponse:
         provider, api_key, model = self.resolve_provider()
+        if self._is_circuit_open(provider):
+            raise LLMProviderError(f"Circuit breaker open for provider '{provider}'. Please retry shortly.")
         t0 = time.monotonic()
         try:
             client = self._get_client()
@@ -214,16 +314,40 @@ class LLMClient:
                 res = await self._anthropic_complete(client, api_key, model, system_prompt, messages, tools, temperature, max_tokens)
             else:
                 res = await self._gemini_complete(client, api_key, model, system_prompt, messages, tools, temperature, max_tokens)
+            self._record_success(provider)
         except Exception as exc:
             latency_ms = int((time.monotonic() - t0) * 1000)
+            sanitized_err = redact_pii(str(exc))
+            self._record_failure(provider, sanitized_err)
+            logger.warning(
+                json.dumps({
+                    "event": "llm_call_failed",
+                    "provider": provider,
+                    "model": model,
+                    "prompt_version": prompt_version,
+                    "latency_ms": latency_ms,
+                    "error": sanitized_err[:200],
+                })
+            )
             await self._log_llm_call(
                 provider=provider, model=model, prompt_version=prompt_version,
-                token_in=0, token_out=0, latency_ms=latency_ms, session_id=session_id, error=str(exc),
+                token_in=0, token_out=0, latency_ms=latency_ms, session_id=session_id, error=sanitized_err,
             )
             raise
 
         res.latency_ms = int((time.monotonic() - t0) * 1000)
         res.cost_usd = estimate_cost_usd(model, res.token_in, res.token_out)
+        logger.info(
+            json.dumps({
+                "event": "llm_call_ok",
+                "provider": provider,
+                "model": model,
+                "prompt_version": prompt_version,
+                "token_in": res.token_in,
+                "token_out": res.token_out,
+                "latency_ms": res.latency_ms,
+            })
+        )
         await self._log_llm_call(
             provider=provider, model=model, prompt_version=prompt_version,
             token_in=res.token_in, token_out=res.token_out, latency_ms=res.latency_ms, session_id=session_id,
@@ -280,32 +404,40 @@ class LLMClient:
     ) -> AsyncIterator[LLMStreamEvent]:
         """Stream text deltas and tool calls from the configured provider."""
         provider, api_key, model = self.resolve_provider()
+        if self._is_circuit_open(provider):
+            raise LLMProviderError(f"Circuit breaker open for provider '{provider}'. Please retry shortly.")
         t0 = time.monotonic()
         token_in = 0
         token_out = 0
 
-        if provider == "openai":
-            async for ev in self._openai_stream(api_key, model, system_prompt, messages, tools, temperature, max_tokens):
-                if ev.kind == "done":
-                    token_in, token_out = ev.token_in, ev.token_out
-                yield ev
-        elif provider == "anthropic":
-            async for ev in self._anthropic_stream(api_key, model, system_prompt, messages, tools, temperature, max_tokens):
-                if ev.kind == "done":
-                    token_in, token_out = ev.token_in, ev.token_out
-                yield ev
-        else:
-            # Gemini unary fallback wrapped as stream events for reliable tool calls
-            resp = await self.complete(
-                messages, system_prompt=system_prompt, tools=tools,
-                temperature=temperature, max_tokens=max_tokens, prompt_version=prompt_version, session_id=session_id,
-            )
-            if resp.content:
-                yield LLMStreamEvent(kind="text_delta", text=resp.content)
-            for tc in resp.tool_calls:
-                yield LLMStreamEvent(kind="tool_call", tool_call=tc)
-            yield LLMStreamEvent(kind="done", token_in=resp.token_in, token_out=resp.token_out)
-            return
+        try:
+            if provider == "openai":
+                async for ev in self._openai_stream(api_key, model, system_prompt, messages, tools, temperature, max_tokens):
+                    if ev.kind == "done":
+                        token_in, token_out = ev.token_in, ev.token_out
+                    yield ev
+            elif provider == "anthropic":
+                async for ev in self._anthropic_stream(api_key, model, system_prompt, messages, tools, temperature, max_tokens):
+                    if ev.kind == "done":
+                        token_in, token_out = ev.token_in, ev.token_out
+                    yield ev
+            else:
+                # Gemini unary call wrapped as incremental stream events for reliable tool calls
+                resp = await self.complete(
+                    messages, system_prompt=system_prompt, tools=tools,
+                    temperature=temperature, max_tokens=max_tokens, prompt_version=prompt_version, session_id=session_id,
+                )
+                if resp.content:
+                    yield LLMStreamEvent(kind="text_delta", text=resp.content)
+                for tc in resp.tool_calls:
+                    yield LLMStreamEvent(kind="tool_call", tool_call=tc)
+                yield LLMStreamEvent(kind="done", token_in=resp.token_in, token_out=resp.token_out)
+                return
+            self._record_success(provider)
+        except Exception as exc:
+            sanitized_err = redact_pii(str(exc))
+            self._record_failure(provider, sanitized_err)
+            raise LLMProviderError(sanitized_err) from exc
 
         latency_ms = int((time.monotonic() - t0) * 1000)
         await self._log_llm_call(

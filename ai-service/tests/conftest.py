@@ -125,11 +125,25 @@ class InMemoryAsyncVectorStore:
     ) -> None:
         if not chunks_with_embeddings:
             return
-        cand_id = chunks_with_embeddings[0][0].metadata.candidate_id or "anonymous"
-        self.chunks[cand_id] = list(chunks_with_embeddings)
+        first_meta = chunks_with_embeddings[0][0].metadata
+        cand_id = (first_meta.candidate_id or first_meta.user_id or "").strip()
+        if not cand_id or cand_id.lower() == "anonymous":
+            raise ValueError("Valid candidate_id is required to index resume chunks.")
+        existing = [
+            (c, e) for c, e in self.chunks.get(cand_id, [])
+            if c.metadata.document_id != first_meta.document_id
+        ]
+        existing.extend(chunks_with_embeddings)
+        self.chunks[cand_id] = existing
 
     async def search_document_chunks(
-        self, candidate_id: str, query_vector: List[float], top_k: int = 4, session: Any = None
+        self,
+        candidate_id: str,
+        query_vector: List[float],
+        top_k: int = 4,
+        document_id: Optional[str] = None,
+        filter_section: Optional[str] = None,
+        session: Any = None,
     ) -> List[Tuple[DocumentChunk, float]]:
         q = np.array(query_vector, dtype=np.float32)
         qn = np.linalg.norm(q)
@@ -137,6 +151,10 @@ class InMemoryAsyncVectorStore:
             return []
         scored: List[Tuple[DocumentChunk, float]] = []
         for chunk, emb in self.chunks.get(candidate_id, []):
+            if document_id and chunk.metadata.document_id != document_id:
+                continue
+            if filter_section and filter_section.strip().lower() not in (chunk.metadata.section_title or "").lower():
+                continue
             v = np.array(emb, dtype=np.float32)
             vn = np.linalg.norm(v)
             if vn == 0:
@@ -145,59 +163,80 @@ class InMemoryAsyncVectorStore:
         scored.sort(key=lambda x: x[1], reverse=True)
         return scored[:top_k]
 
-    async def hybrid_search_jobs(
+    async def hybrid_search_document_chunks(
         self,
+        candidate_id: str,
         query_text: str,
         query_vector: List[float],
-        top_k: int = 100,
-        filters: Optional[Dict[str, Any]] = None,
+        top_k: int = 4,
+        document_id: Optional[str] = None,
+        filter_section: Optional[str] = None,
         rrf_k: int = 60,
         session: Any = None,
-    ) -> List[Tuple[JobModel, float, float]]:
-        dense = await self.search_jobs(query_vector, top_k=top_k, filters=filters)
-        q_terms = set((query_text or "").lower().split())
+    ) -> List[Tuple[DocumentChunk, float, float, bool]]:
+        dense = await self.search_document_chunks(
+            candidate_id,
+            query_vector,
+            top_k=max(top_k * 3, 12),
+            document_id=document_id,
+            filter_section=filter_section,
+        )
+        q_terms = {t for t in (query_text or "").lower().split() if len(t) > 1}
         lex_scored = []
-        for j, _ in dense:
-            txt = f"{j.title} {j.company} {j.description} {' '.join(j.required_skills)}".lower()
-            lex_scored.append((j, sum(1 for t in q_terms if t in txt)))
+        for chunk, _ in dense:
+            txt_l = chunk.text.lower()
+            hits = sum(1 for t in q_terms if t in txt_l)
+            if hits > 0:
+                lex_scored.append((chunk, hits))
         lex_scored.sort(key=lambda x: x[1], reverse=True)
 
-        by_id: Dict[str, Tuple[JobModel, float, float]] = {}
-        for rank, (j, sim) in enumerate(dense, start=1):
-            by_id[j.job_id] = (j, 1.0 / (rrf_k + rank), sim)
-        for rank, (j, score) in enumerate(lex_scored, start=1):
-            if score > 0 and j.job_id in by_id:
-                jm, rrf_s, sim = by_id[j.job_id]
-                by_id[j.job_id] = (jm, rrf_s + 1.0 / (rrf_k + rank), sim)
+        by_id: Dict[str, Tuple[DocumentChunk, float, float, bool]] = {}
+        for rank, (chunk, sim) in enumerate(dense, start=1):
+            by_id[chunk.chunk_id] = (chunk, 1.0 / (rrf_k + rank), sim, False)
+        for rank, (chunk, _hits) in enumerate(lex_scored, start=1):
+            add = 1.0 / (rrf_k + rank)
+            if chunk.chunk_id in by_id:
+                dc, cur_rrf, cur_sim, _ = by_id[chunk.chunk_id]
+                by_id[chunk.chunk_id] = (dc, cur_rrf + add, cur_sim, True)
+            else:
+                by_id[chunk.chunk_id] = (chunk, add, 0.25, True)
+
         out = list(by_id.values())
         out.sort(key=lambda x: x[1], reverse=True)
         return out[:top_k]
 
-    async def record_match_feedback(
-        self, user_ref: str, external_job_id: str, signal: str, session: Any = None
-    ) -> bool:
-        self.feedback.setdefault(user_ref, []).append((external_job_id, signal))
-        return True
+    async def delete_document_chunks(self, candidate_id: str, document_id: str, session: Any = None) -> int:
+        cur = self.chunks.get(candidate_id, [])
+        kept = [(c, e) for c, e in cur if c.metadata.document_id != document_id]
+        removed = len(cur) - len(kept)
+        self.chunks[candidate_id] = kept
+        return removed
 
-    async def get_candidate_feedback_signals(self, user_ref: str, session: Any = None) -> Dict[str, Any]:
-        dismissed: set[str] = set()
-        saved: set[str] = set()
-        liked_companies: set[str] = set()
-        for jid, sig in self.feedback.get(user_ref, []):
-            if sig in ("dismiss", "thumbs_down"):
-                dismissed.add(jid)
-            elif sig in ("save", "apply", "thumbs_up"):
-                saved.add(jid)
-                pair = self.jobs.get(jid)
-                if pair:
-                    liked_companies.add(pair[0].company.lower())
-        return {"dismissed_jobs": dismissed, "saved_jobs": saved, "liked_companies": liked_companies}
+    async def count_chunks_for_candidate(
+        self, candidate_id: str, document_id: Optional[str] = None, session: Any = None
+    ) -> int:
+        items = self.chunks.get(candidate_id, [])
+        if document_id:
+            return sum(1 for c, _ in items if c.metadata.document_id == document_id)
+        return len(items)
 
     async def delete_candidate_chunks(self, candidate_id: str, session: Any = None) -> None:
         self.chunks.pop(candidate_id, None)
 
-    async def count_chunks_for_candidate(self, candidate_id: str, session: Any = None) -> int:
-        return len(self.chunks.get(candidate_id, []))
+    async def delete_candidate_account(self, candidate_id: str, session: Any = None) -> int:
+        existed = 1 if candidate_id in self.chunks else 0
+        self.chunks.pop(candidate_id, None)
+        self.feedback.pop(candidate_id, None)
+        return existed
+
+    async def upsert_candidate_profile(
+        self,
+        candidate_id: str,
+        parsed_profile: Optional[Dict[str, Any]] = None,
+        profile_embedding: Optional[List[float]] = None,
+        session: Any = None,
+    ) -> None:
+        return None
 
 
 @pytest.fixture(autouse=True)
@@ -212,6 +251,8 @@ def patch_vector_store_for_unit_tests(monkeypatch, request):
     import app.services.agent_tools as agent_tools_mod
     import app.services.evaluator as eval_mod
     import app.services.search_pipeline as sp_mod
+    import app.api.v1.jobs as jobs_api_mod
+    import app.api.v1.resumes as resumes_api_mod
 
     monkeypatch.setattr(vs_mod, "vector_store", fake_store)
     monkeypatch.setattr(ji_mod, "vector_store", fake_store)
@@ -220,3 +261,5 @@ def patch_vector_store_for_unit_tests(monkeypatch, request):
     monkeypatch.setattr(agent_tools_mod, "vector_store", fake_store)
     monkeypatch.setattr(eval_mod, "vector_store", fake_store)
     monkeypatch.setattr(sp_mod, "vector_store", fake_store)
+    monkeypatch.setattr(jobs_api_mod, "vector_store", fake_store)
+    monkeypatch.setattr(resumes_api_mod, "vector_store", fake_store)

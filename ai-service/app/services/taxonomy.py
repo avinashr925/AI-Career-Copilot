@@ -1,41 +1,48 @@
 import re
-from typing import Dict, List, Optional, Set, Tuple
+from typing import Dict, List, Set
 from app.models.candidate import CandidateSkill
 
-# Standardized Canonical Skill Taxonomy
+# Standardized Canonical Skill Taxonomy aligned with Section 6.1 categories
 TAXONOMY_CATEGORIES = {
     "Programming Languages": [
         "Python", "JavaScript", "TypeScript", "Go", "Rust", "Java", "C++", "C#",
-        "Ruby", "PHP", "Swift", "Kotlin", "SQL", "Bash", "Shell", "Scala", "R", "C"
+        "Ruby", "PHP", "Swift", "Kotlin", "SQL", "Bash", "Shell", "Scala", "R", "C", "Dart",
     ],
-    "Frameworks & Web": [
+    "Frameworks": [
         "React", "Next.js", "Node.js", "Express.js", "FastAPI", "Django", "Flask",
         "Vue.js", "Angular", "Spring Boot", "ASP.NET Core", "Ruby on Rails", "NestJS",
-        "Tailwind CSS", "Redux", "Zustand", "GraphQL", "REST APIs", "gRPC", "WebSockets"
+        "Tailwind CSS", "Redux", "Zustand", "GraphQL", "REST APIs", "gRPC", "WebSockets",
+        "Svelte", "Flutter", "React Native",
     ],
-    "Databases & Storage": [
+    "Databases": [
         "PostgreSQL", "MongoDB", "Redis", "MySQL", "DynamoDB", "Cassandra",
-        "Elasticsearch", "SQLite", "Neo4j", "Snowflake", "BigQuery", "Firebase"
+        "Elasticsearch", "SQLite", "Neo4j", "Snowflake", "BigQuery", "Firebase", "pgvector", "Supabase",
     ],
-    "Cloud & DevOps": [
+    "Developer Tools": [
+        "Git", "GitHub", "GitLab", "VS Code", "Postman", "Jira", "Jest", "PyTest",
+        "Playwright", "Cypress", "Webpack", "Vite", "ESLint", "Make", "Poetry",
+    ],
+    "Cloud Technologies": [
         "Docker", "Kubernetes", "AWS", "Google Cloud Platform (GCP)", "Microsoft Azure",
         "Terraform", "CI/CD", "GitHub Actions", "Linux", "Helm", "Ansible",
-        "Kafka", "RabbitMQ", "Prometheus", "Grafana", "Nginx"
+        "Kafka", "RabbitMQ", "Prometheus", "Grafana", "Nginx", "Cloudflare", "Vercel",
     ],
-    "AI, ML & Data": [
+    "ML/AI Technologies": [
         "PyTorch", "TensorFlow", "Scikit-Learn", "LLMs", "LangChain", "LlamaIndex",
         "RAG", "FAISS", "Vector Search", "ChromaDB", "Embeddings", "Pandas",
-        "NumPy", "Apache Spark", "HuggingFace", "Transformers", "NLP", "Computer Vision"
+        "NumPy", "Apache Spark", "HuggingFace", "Transformers", "NLP", "Computer Vision",
+        "ONNX", "OpenAI API", "Gemini API",
     ],
     "Architecture & Systems": [
         "Distributed Systems", "Microservices", "System Design", "Event-Driven Architecture",
-        "Database Indexing", "Caching Strategies", "Load Balancing", "API Design", "High Availability"
-    ]
+        "Database Indexing", "Caching Strategies", "Load Balancing", "API Design", "High Availability",
+        "Data Structures", "Algorithms",
+    ],
 }
 
 # Synonyms and aliases mapping to canonical name
 SKILL_ALIASES: Dict[str, str] = {
-    # Languages
+    # Programming Languages
     "js": "JavaScript",
     "javascript": "JavaScript",
     "ts": "TypeScript",
@@ -46,18 +53,22 @@ SKILL_ALIASES: Dict[str, str] = {
     "golang": "Go",
     "go": "Go",
     "rust": "Rust",
+    "java": "Java",
     "cpp": "C++",
     "c++": "C++",
     "c#": "C#",
     "csharp": "C#",
     "c-sharp": "C#",
+    "ruby": "Ruby",
+    "php": "PHP",
+    "swift": "Swift",
+    "kotlin": "Kotlin",
+    "scala": "Scala",
+    "dart": "Dart",
     "bash": "Bash",
     "shell": "Shell",
     "sql": "SQL",
-    "postgres": "PostgreSQL",
-    "postgresql": "PostgreSQL",
-    "psql": "PostgreSQL",
-    
+
     # Frameworks
     "node": "Node.js",
     "nodejs": "Node.js",
@@ -76,6 +87,9 @@ SKILL_ALIASES: Dict[str, str] = {
     "vue.js": "Vue.js",
     "angular": "Angular",
     "angularjs": "Angular",
+    "svelte": "Svelte",
+    "flutter": "Flutter",
+    "react native": "React Native",
     "fastapi": "FastAPI",
     "fast-api": "FastAPI",
     "django": "Django",
@@ -87,6 +101,9 @@ SKILL_ALIASES: Dict[str, str] = {
     "nest.js": "NestJS",
     "tailwind": "Tailwind CSS",
     "tailwindcss": "Tailwind CSS",
+    "tailwind css": "Tailwind CSS",
+    "redux": "Redux",
+    "zustand": "Zustand",
     "rest": "REST APIs",
     "restful": "REST APIs",
     "rest api": "REST APIs",
@@ -94,22 +111,48 @@ SKILL_ALIASES: Dict[str, str] = {
     "restful api": "REST APIs",
     "graphql": "GraphQL",
     "grpc": "gRPC",
-    
+    "websockets": "WebSockets",
+
     # Databases
+    "postgres": "PostgreSQL",
+    "postgresql": "PostgreSQL",
+    "psql": "PostgreSQL",
+    "pgvector": "pgvector",
     "mongo": "MongoDB",
     "mongodb": "MongoDB",
     "redis": "Redis",
     "mysql": "MySQL",
     "dynamodb": "DynamoDB",
     "dynamo": "DynamoDB",
+    "cassandra": "Cassandra",
     "elastic": "Elasticsearch",
     "elasticsearch": "Elasticsearch",
     "sqlite": "SQLite",
     "sqlite3": "SQLite",
+    "neo4j": "Neo4j",
     "snowflake": "Snowflake",
     "bigquery": "BigQuery",
-    
-    # Cloud & DevOps
+    "firebase": "Firebase",
+    "supabase": "Supabase",
+
+    # Developer Tools
+    "git": "Git",
+    "github": "GitHub",
+    "gitlab": "GitLab",
+    "vs code": "VS Code",
+    "vscode": "VS Code",
+    "postman": "Postman",
+    "jira": "Jira",
+    "jest": "Jest",
+    "pytest": "PyTest",
+    "playwright": "Playwright",
+    "cypress": "Cypress",
+    "webpack": "Webpack",
+    "vite": "Vite",
+    "eslint": "ESLint",
+    "poetry": "Poetry",
+
+    # Cloud Technologies
     "docker": "Docker",
     "k8s": "Kubernetes",
     "kubernetes": "Kubernetes",
@@ -118,6 +161,7 @@ SKILL_ALIASES: Dict[str, str] = {
     "gcp": "Google Cloud Platform (GCP)",
     "google cloud": "Google Cloud Platform (GCP)",
     "azure": "Microsoft Azure",
+    "microsoft azure": "Microsoft Azure",
     "terraform": "Terraform",
     "ci/cd": "CI/CD",
     "cicd": "CI/CD",
@@ -127,9 +171,15 @@ SKILL_ALIASES: Dict[str, str] = {
     "apache kafka": "Kafka",
     "rabbitmq": "RabbitMQ",
     "linux": "Linux",
+    "helm": "Helm",
+    "ansible": "Ansible",
+    "prometheus": "Prometheus",
+    "grafana": "Grafana",
     "nginx": "Nginx",
-    
-    # AI & ML
+    "cloudflare": "Cloudflare",
+    "vercel": "Vercel",
+
+    # ML/AI Technologies
     "pytorch": "PyTorch",
     "torch": "PyTorch",
     "tensorflow": "TensorFlow",
@@ -153,37 +203,55 @@ SKILL_ALIASES: Dict[str, str] = {
     "llamaindex": "LlamaIndex",
     "pandas": "Pandas",
     "numpy": "NumPy",
+    "apache spark": "Apache Spark",
+    "pyspark": "Apache Spark",
     "embeddings": "Embeddings",
     "embedding": "Embeddings",
     "transformers": "Transformers",
     "huggingface": "HuggingFace",
-    
-    # Systems
+    "hugging face": "HuggingFace",
+    "nlp": "NLP",
+    "computer vision": "Computer Vision",
+    "onnx": "ONNX",
+
+    # Architecture & Systems
     "distributed systems": "Distributed Systems",
     "microservices": "Microservices",
     "system design": "System Design",
     "event-driven": "Event-Driven Architecture",
-    "event driven": "Event-Driven Architecture"
+    "event driven": "Event-Driven Architecture",
+    "data structures": "Data Structures",
+    "algorithms": "Algorithms",
 }
 
-# Build reverse lookup for category
 CANONICAL_TO_CATEGORY: Dict[str, str] = {}
 for category, skills in TAXONOMY_CATEGORIES.items():
     for skill in skills:
         CANONICAL_TO_CATEGORY[skill] = category
 
+CATEGORY_BUCKET_MAP: Dict[str, str] = {
+    "Programming Languages": "programming_languages",
+    "Frameworks": "frameworks",
+    "Databases": "databases",
+    "Developer Tools": "developer_tools",
+    "Cloud Technologies": "cloud_technologies",
+    "ML/AI Technologies": "ml_ai_technologies",
+}
+
+
 class SkillTaxonomyService:
-    def __init__(self):
+    def __init__(self) -> None:
         self.aliases = SKILL_ALIASES
         self.canonical_to_category = CANONICAL_TO_CATEGORY
-        
-        # Pre-compile exact word boundary regex patterns for faster matching
+
         self._compiled_patterns = []
         for alias, canonical in sorted(self.aliases.items(), key=lambda x: len(x[0]), reverse=True):
             escaped = re.escape(alias)
-            # Support c++, c# with boundary check
-            if alias in ["c++", "c#", ".net"]:
-                pattern = re.compile(rf"(?:^|\s|[,;/|])({escaped})(?:\s|[,;/|]|$)", re.IGNORECASE)
+            if alias in ("c++", "c#", ".net"):
+                pattern = re.compile(rf"(?:^|\s|[,;/|()])({escaped})(?:\s|[,;/|()]|$)", re.IGNORECASE)
+            elif alias == "go":
+                # Avoid matching English word "go" unless capitalized/in skill context or "golang"
+                pattern = re.compile(r"(?:^|[\s,;/|•(])(Go|Golang)(?=[\s,;/|•).]|$)")
             else:
                 pattern = re.compile(rf"\b{escaped}\b", re.IGNORECASE)
             self._compiled_patterns.append((pattern, alias, canonical))
@@ -202,38 +270,50 @@ class SkillTaxonomyService:
             raw_name=raw_skill.strip(),
             canonical_name=canonical,
             category=category,
-            confidence=1.0 if raw_skill.strip().lower() in self.aliases else 0.8
+            confidence=1.0 if raw_skill.strip().lower() in self.aliases else 0.85,
         )
 
+    def categorize_skills(self, skills: List[CandidateSkill]) -> Dict[str, List[str]]:
+        buckets: Dict[str, List[str]] = {
+            "programming_languages": [],
+            "frameworks": [],
+            "databases": [],
+            "developer_tools": [],
+            "cloud_technologies": [],
+            "ml_ai_technologies": [],
+            "other": [],
+        }
+        for sk in skills:
+            key = CATEGORY_BUCKET_MAP.get(sk.category, "other")
+            if sk.canonical_name not in buckets[key]:
+                buckets[key].append(sk.canonical_name)
+        return buckets
+
     def extract_and_normalize_from_text(self, text: str) -> List[CandidateSkill]:
-        """
-        Scans text for skills using normalized canonical taxonomy.
-        Extracts both original token representation and canonical representation.
-        """
         found_canonical: Set[str] = set()
         results: List[CandidateSkill] = []
-        
-        for pattern, alias, canonical in self._compiled_patterns:
+
+        for pattern, _alias, canonical in self._compiled_patterns:
             if canonical in found_canonical:
                 continue
             match = pattern.search(text)
             if match:
                 found_canonical.add(canonical)
-                # Find snippet context for evidence
                 start = max(0, match.start() - 30)
                 end = min(len(text), match.end() + 30)
                 snippet = text[start:end].replace("\n", " ").strip()
-                
+
                 results.append(
                     CandidateSkill(
-                        raw_name=match.group(0).strip(" ,;/|"),
+                        raw_name=match.group(0).strip(" ,;/|()•"),
                         canonical_name=canonical,
                         category=self.get_category(canonical),
                         confidence=0.95,
-                        evidence=f"...{snippet}..."
+                        evidence=f"...{snippet}...",
                     )
                 )
 
         return results
+
 
 taxonomy_service = SkillTaxonomyService()

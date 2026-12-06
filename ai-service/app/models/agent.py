@@ -24,12 +24,14 @@ class AgentMessage(BaseModel):
 class AgentChatRequest(BaseModel):
     message: str
     candidate_id: Optional[str] = None
+    session_id: Optional[str] = None
     candidate_profile: Optional[Dict[str, Any]] = None
     conversation_history: List[AgentMessage] = Field(default_factory=list)
     user_context: Optional[Dict[str, Any]] = None
     stream: bool = False
 
 class AgentChatResponse(BaseModel):
+    session_id: Optional[str] = None
     response: str
     tools_executed: List[ToolResult] = Field(default_factory=list)
     suggested_actions: List[str] = Field(default_factory=list)

@@ -9,7 +9,6 @@ import uuid
 
 from app.config import settings
 from app.middleware.auth import InternalAuthMiddleware
-from app.services.job_ingestion import job_ingestion_service
 from app.api.v1.resumes import router as resumes_router
 from app.api.v1.jobs import router as jobs_router
 from app.api.v1.agent import router as agent_router
@@ -47,10 +46,7 @@ async def lifespan(app: FastAPI):
         logger.critical(msg)
         raise RuntimeError(msg)
 
-    try:
-        await job_ingestion_service.seed_initial_jobs()
-    except Exception as e:
-        logger.error("Error seeding initial jobs: %s", e, exc_info=True)
+    # Production startup must never seed synthetic/static fixture jobs into PostgreSQL.
     yield
     logger.info("Shutting down AI Microservice.")
 
@@ -112,11 +108,13 @@ async def prometheus_metrics():
 
 @app.get("/health", tags=["System"])
 async def health_check():
+    from app.services.llm_client import llm_client
     return {
         "status": "healthy",
         "service": "ai-copilot-service",
         "environment": settings.ENVIRONMENT,
-        "embedding_model": settings.EMBEDDING_MODEL_NAME
+        "embedding_model": settings.EMBEDDING_MODEL_NAME,
+        "llm": llm_client.get_status(),
     }
 
 @app.get("/ready", tags=["System"])

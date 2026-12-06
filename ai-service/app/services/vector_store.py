@@ -47,8 +47,14 @@ def _job_orm_to_model(job: Job, company_name: Optional[str] = None, skills: Opti
         responsibilities=meta.get("responsibilities", []),
         qualifications=meta.get("qualifications", []),
         salary=salary_obj,
-        application_url=job.apply_url,
+        application_url=job.apply_url or "",
         posted_date=job.posted_at.strftime("%Y-%m-%d") if job.posted_at else None,
+        status=job.status or "active",
+        first_seen_at=job.first_seen_at,
+        last_seen_at=job.last_seen_at,
+        last_verified_at=job.last_seen_at,
+        content_hash=job.content_hash,
+        last_updated=job.last_seen_at or job.first_seen_at or datetime.now(timezone.utc),
         source_metadata=meta,
     )
 
@@ -489,7 +495,9 @@ class PgVectorStoreService:
         try:
             assert session is not None
             first_meta = chunks_with_embeddings[0][0].metadata
-            user_ref = first_meta.candidate_id or "anonymous"
+            user_ref = (first_meta.candidate_id or first_meta.user_id or "").strip()
+            if not user_ref or user_ref.lower() == "anonymous":
+                raise ValueError("Valid candidate_id is required to index resume chunks.")
             cand_uuid = await self._ensure_candidate(session, user_ref)
 
             await session.execute(
@@ -513,6 +521,56 @@ class PgVectorStoreService:
                     )
                 )
 
+            # Update candidate's aggregate profile embedding for job vector search
+            if chunks_with_embeddings:
+                import numpy as np
+                from sqlalchemy import update as sa_update
+
+                mat = np.array([emb for _, emb in chunks_with_embeddings], dtype=np.float32)
+                mean_vec = mat.mean(axis=0)
+                norm = float(np.linalg.norm(mean_vec))
+                if norm > 0:
+                    mean_vec = mean_vec / norm
+                await session.execute(
+                    sa_update(Candidate)
+                    .where(Candidate.id == cand_uuid)
+                    .values(profile_embedding=mean_vec.tolist())
+                )
+
+            if owns_session:
+                await session.commit()
+        except Exception:
+            if owns_session:
+                await session.rollback()
+            raise
+        finally:
+            if owns_session:
+                await session.close()
+
+    async def upsert_candidate_profile(
+        self,
+        candidate_id: str,
+        parsed_profile: Optional[Dict[str, Any]] = None,
+        profile_embedding: Optional[List[float]] = None,
+        session: Optional[AsyncSession] = None,
+    ) -> None:
+        if not candidate_id or not candidate_id.strip():
+            return
+        owns_session = session is None
+        if owns_session:
+            session = AsyncSessionLocal()
+        try:
+            assert session is not None
+            cand_uuid = await self._ensure_candidate(session, candidate_id.strip())
+            from sqlalchemy import update as sa_update
+
+            values: Dict[str, Any] = {}
+            if parsed_profile is not None:
+                values["parsed_profile"] = parsed_profile
+            if profile_embedding is not None:
+                values["profile_embedding"] = profile_embedding
+            if values:
+                await session.execute(sa_update(Candidate).where(Candidate.id == cand_uuid).values(**values))
             if owns_session:
                 await session.commit()
         except Exception:
@@ -528,6 +586,8 @@ class PgVectorStoreService:
         candidate_id: str,
         query_vector: List[float],
         top_k: int = 4,
+        document_id: Optional[str] = None,
+        filter_section: Optional[str] = None,
         session: Optional[AsyncSession] = None,
     ) -> List[Tuple[DocumentChunk, float]]:
         owns_session = session is None
@@ -541,15 +601,21 @@ class PgVectorStoreService:
                 select(ResumeChunk, (1.0 - distance_expr).label("similarity"))
                 .join(Candidate, Candidate.id == ResumeChunk.candidate_id)
                 .where(Candidate.user_ref == candidate_id)
-                .order_by(distance_expr.asc())
-                .limit(top_k)
             )
+            if document_id:
+                stmt = stmt.where(ResumeChunk.document_id == document_id)
+            if filter_section:
+                stmt = stmt.where(ResumeChunk.section.ilike(f"%{filter_section.strip()}%"))
+
+            stmt = stmt.order_by(distance_expr.asc()).limit(top_k)
             rows = (await session.execute(stmt)).all()
             results: List[Tuple[DocumentChunk, float]] = []
             for row, sim in rows:
                 meta = ChunkMetadata(
                     document_id=row.document_id,
+                    user_id=candidate_id,
                     candidate_id=candidate_id,
+                    resume_id=row.document_id,
                     source_name=row.source_name,
                     section_title=row.section,
                     chunk_index=row.chunk_index,
@@ -561,6 +627,91 @@ class PgVectorStoreService:
                     (DocumentChunk(chunk_id=str(row.id), text=row.text, metadata=meta), float(sim))
                 )
             return results
+        finally:
+            if owns_session:
+                await session.close()
+
+    async def hybrid_search_document_chunks(
+        self,
+        candidate_id: str,
+        query_text: str,
+        query_vector: List[float],
+        top_k: int = 4,
+        document_id: Optional[str] = None,
+        filter_section: Optional[str] = None,
+        rrf_k: int = 60,
+        session: Optional[AsyncSession] = None,
+    ) -> List[Tuple[DocumentChunk, float, float, bool]]:
+        """
+        Hybrid Dense + PostgreSQL Full-Text Retrieval over ResumeChunk fused via RRF.
+        Returns list of (DocumentChunk, rrf_score, dense_similarity, lex_matched).
+        """
+        owns_session = session is None
+        if owns_session:
+            session = AsyncSessionLocal()
+
+        try:
+            assert session is not None
+            fetch_k = max(top_k * 3, 12)
+            dense_dist = ResumeChunk.embedding.cosine_distance(query_vector)
+            dense_stmt = (
+                select(ResumeChunk, (1.0 - dense_dist).label("similarity"))
+                .join(Candidate, Candidate.id == ResumeChunk.candidate_id)
+                .where(Candidate.user_ref == candidate_id)
+            )
+            if document_id:
+                dense_stmt = dense_stmt.where(ResumeChunk.document_id == document_id)
+            if filter_section:
+                dense_stmt = dense_stmt.where(ResumeChunk.section.ilike(f"%{filter_section.strip()}%"))
+            dense_stmt = dense_stmt.order_by(dense_dist.asc()).limit(fetch_k)
+            dense_rows = (await session.execute(dense_stmt)).all()
+
+            ts_q = func.plainto_tsquery("english", query_text or "")
+            ts_rank = func.ts_rank_cd(ResumeChunk.tsv, ts_q)
+            lex_stmt = (
+                select(ResumeChunk, ts_rank.label("lex_rank"))
+                .join(Candidate, Candidate.id == ResumeChunk.candidate_id)
+                .where(Candidate.user_ref == candidate_id, ResumeChunk.tsv.op("@@")(ts_q))
+            )
+            if document_id:
+                lex_stmt = lex_stmt.where(ResumeChunk.document_id == document_id)
+            if filter_section:
+                lex_stmt = lex_stmt.where(ResumeChunk.section.ilike(f"%{filter_section.strip()}%"))
+            lex_stmt = lex_stmt.order_by(ts_rank.desc()).limit(fetch_k)
+            lex_rows = (await session.execute(lex_stmt)).all()
+
+            def to_doc_chunk(row: ResumeChunk) -> DocumentChunk:
+                meta = ChunkMetadata(
+                    document_id=row.document_id,
+                    user_id=candidate_id,
+                    candidate_id=candidate_id,
+                    resume_id=row.document_id,
+                    source_name=row.source_name,
+                    section_title=row.section,
+                    chunk_index=row.chunk_index,
+                    char_count=len(row.text),
+                    start_char=0,
+                    end_char=len(row.text),
+                )
+                return DocumentChunk(chunk_id=str(row.id), text=row.text, metadata=meta)
+
+            by_id: Dict[str, Tuple[DocumentChunk, float, float, bool]] = {}
+            for rank, (row, sim) in enumerate(dense_rows, start=1):
+                cid = str(row.id)
+                by_id[cid] = (to_doc_chunk(row), 1.0 / (rrf_k + rank), float(sim), False)
+
+            for rank, (row, _lrank) in enumerate(lex_rows, start=1):
+                cid = str(row.id)
+                add_rrf = 1.0 / (rrf_k + rank)
+                if cid in by_id:
+                    dc, cur_rrf, cur_sim, _ = by_id[cid]
+                    by_id[cid] = (dc, cur_rrf + add_rrf, cur_sim, True)
+                else:
+                    by_id[cid] = (to_doc_chunk(row), add_rrf, 0.25, True)
+
+            fused = list(by_id.values())
+            fused.sort(key=lambda x: x[1], reverse=True)
+            return fused[:top_k]
         finally:
             if owns_session:
                 await session.close()
@@ -587,8 +738,31 @@ class PgVectorStoreService:
             if owns_session:
                 await session.close()
 
-    async def count_chunks_for_candidate(
+    async def delete_candidate_account(
         self, candidate_id: str, session: Optional[AsyncSession] = None
+    ) -> int:
+        owns_session = session is None
+        if owns_session:
+            session = AsyncSessionLocal()
+        try:
+            assert session is not None
+            res = await session.execute(delete(Candidate).where(Candidate.user_ref == candidate_id))
+            if owns_session:
+                await session.commit()
+            return res.rowcount or 0
+        except Exception:
+            if owns_session:
+                await session.rollback()
+            raise
+        finally:
+            if owns_session:
+                await session.close()
+
+    async def count_chunks_for_candidate(
+        self,
+        candidate_id: str,
+        document_id: Optional[str] = None,
+        session: Optional[AsyncSession] = None,
     ) -> int:
         owns_session = session is None
         if owns_session:
@@ -600,7 +774,35 @@ class PgVectorStoreService:
                 .join(Candidate, Candidate.id == ResumeChunk.candidate_id)
                 .where(Candidate.user_ref == candidate_id)
             )
+            if document_id:
+                stmt = stmt.where(ResumeChunk.document_id == document_id)
             return int((await session.execute(stmt)).scalar_one() or 0)
+        finally:
+            if owns_session:
+                await session.close()
+
+    async def delete_document_chunks(
+        self, candidate_id: str, document_id: str, session: Optional[AsyncSession] = None
+    ) -> int:
+        owns_session = session is None
+        if owns_session:
+            session = AsyncSessionLocal()
+        try:
+            assert session is not None
+            cand_id_subq = select(Candidate.id).where(Candidate.user_ref == candidate_id)
+            res = await session.execute(
+                delete(ResumeChunk).where(
+                    ResumeChunk.candidate_id.in_(cand_id_subq),
+                    ResumeChunk.document_id == document_id,
+                )
+            )
+            if owns_session:
+                await session.commit()
+            return int(res.rowcount or 0)
+        except Exception:
+            if owns_session:
+                await session.rollback()
+            raise
         finally:
             if owns_session:
                 await session.close()

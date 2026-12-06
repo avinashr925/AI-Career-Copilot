@@ -1,4 +1,4 @@
-from typing import Literal, Optional
+from typing import Any, Dict, Literal, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel, Field
@@ -15,6 +15,7 @@ class RagIndexRequest(BaseModel):
     document_id: str = Field(default="doc_primary", min_length=1, max_length=128)
     text: str = Field(..., min_length=1)
     source_name: str = Field(default="Resume Document", max_length=255)
+    parsed_profile: Optional[Dict[str, Any]] = None
 
 
 class RagTailorRequest(BaseModel):
@@ -45,6 +46,7 @@ async def index_document_for_rag(
         document_id=payload.document_id,
         text=payload.text,
         source_name=payload.source_name,
+        parsed_profile=payload.parsed_profile,
     )
 
     return {

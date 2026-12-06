@@ -1,5 +1,7 @@
+from typing import Optional
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from fastapi.responses import StreamingResponse
+from pydantic import BaseModel
 
 from app.middleware.auth import assert_user_owns, require_admin_role, require_user_id
 from app.models.agent import (
@@ -9,7 +11,9 @@ from app.models.agent import (
     AgentConfirmResponse,
 )
 from app.services.agent import agent_orchestrator
+from app.services.agent_sessions import agent_session_service
 from app.services.agent_tools import execute_confirmed_action
+from app.services.llm_client import llm_client
 from app.services.memory import memory_service
 
 router = APIRouter(prefix="/agent", tags=["Agent"])
@@ -62,6 +66,76 @@ async def confirm_agent_action(
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
     except LookupError as exc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+
+
+@router.get("/status")
+async def get_llm_status():
+    """Returns non-secret LLM provider configuration, circuit breaker state, and operating mode."""
+    return llm_client.get_status()
+
+
+class CreateSessionRequest(BaseModel):
+    title: Optional[str] = None
+
+
+@router.get("/sessions")
+async def list_agent_sessions(
+    limit: int = Query(30, ge=1, le=100),
+    verified_user_id: str = Depends(require_user_id),
+):
+    """List persisted Copilot Agent conversation sessions owned by the verified user."""
+    try:
+        sessions = await agent_session_service.list_sessions(verified_user_id, limit=limit)
+        return {"count": len(sessions), "sessions": sessions}
+    except Exception as exc:
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=f"Sessions storage unavailable: {exc}") from exc
+
+
+@router.post("/sessions", status_code=status.HTTP_201_CREATED)
+async def create_agent_session(
+    payload: CreateSessionRequest,
+    verified_user_id: str = Depends(require_user_id),
+):
+    """Create a new persisted Copilot Agent conversation session."""
+    try:
+        sess = await agent_session_service.create_session(verified_user_id, title=payload.title)
+        return sess
+    except Exception as exc:
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=f"Could not create session: {exc}") from exc
+
+
+@router.get("/sessions/{session_id}")
+async def get_agent_session(
+    session_id: str,
+    verified_user_id: str = Depends(require_user_id),
+):
+    """Fetch a single Copilot Agent session and its messages, verifying ownership."""
+    try:
+        sess = await agent_session_service.get_session_messages(verified_user_id, session_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=f"Sessions storage unavailable: {exc}") from exc
+    if not sess:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Session not found.")
+    return sess
+
+
+@router.delete("/sessions/{session_id}")
+async def delete_agent_session(
+    session_id: str,
+    verified_user_id: str = Depends(require_user_id),
+):
+    """Delete a persisted Copilot Agent session owned by the verified user."""
+    try:
+        deleted = await agent_session_service.delete_session(verified_user_id, session_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=f"Sessions storage unavailable: {exc}") from exc
+    if not deleted:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Session not found.")
+    return {"status": "deleted", "session_id": session_id}
 
 
 @router.get("/tools")

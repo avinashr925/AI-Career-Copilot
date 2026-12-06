@@ -76,9 +76,15 @@ export function createApp(): Application {
   app.get("/api/v1/status", async (_req, res) => {
     const { aiClientService } = await import("@modules/ai/aiClient.service");
     let index: any = { status: "unavailable" };
+    let llm: any = { operating_mode: "deterministic_fallback", configured: false };
     let aiReachable = false;
     try {
-      index = await aiClientService.getCrawlHealth();
+      const [crawlHealth, llmStatus] = await Promise.all([
+        aiClientService.getCrawlHealth(),
+        aiClientService.getAgentStatus().catch(() => null),
+      ]);
+      index = crawlHealth;
+      if (llmStatus) llm = llmStatus;
       aiReachable = true;
     } catch {
       aiReachable = false;
@@ -89,6 +95,8 @@ export function createApp(): Application {
       data: {
         gateway: dbReady ? "connected" : "disconnected",
         aiService: aiReachable ? "connected" : "degraded",
+        vectorSearch: aiReachable && typeof index?.active_jobs === "number" ? "connected" : "degraded",
+        llm,
         index,
         timestamp: new Date().toISOString(),
       },

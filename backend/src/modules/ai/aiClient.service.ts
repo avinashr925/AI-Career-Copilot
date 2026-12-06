@@ -3,12 +3,13 @@ import { logger } from "@utils/logger";
 
 export interface AICandidateProfile {
   contact: {
-    name: string;
-    email?: string;
-    phone?: string;
-    linkedin?: string;
-    github?: string;
-    portfolio?: string;
+    name?: string | null;
+    email?: string | null;
+    phone?: string | null;
+    location?: string | null;
+    linkedin?: string | null;
+    github?: string | null;
+    portfolio?: string | null;
   };
   summary: string;
   skills: Array<{
@@ -18,32 +19,44 @@ export interface AICandidateProfile {
     confidence: number;
     evidence?: string;
   }>;
+  categorized_skills?: Record<string, string[]>;
   experience: Array<{
     title: string;
     company: string;
+    location?: string;
     start_date?: string;
     end_date?: string;
     is_current: boolean;
+    is_internship?: boolean;
     responsibilities: string[];
+    achievements?: string[];
     technologies_used: string[];
     quantified_impact: string[];
   }>;
   education: Array<{
     degree: string;
     institution: string;
+    branch?: string;
+    start_year?: string;
     graduation_year?: string;
     gpa?: string;
+    relevant_coursework?: string[];
   }>;
   projects: Array<{
     name: string;
     description: string;
     technologies: string[];
     url?: string;
+    contributions?: string[];
     highlights: string[];
+    metrics?: string[];
   }>;
   certifications?: string[];
+  awards?: string[];
+  competitions?: string[];
+  publications?: string[];
   preferred_roles: string[];
-  experience_level: string;
+  experience_level?: string | null;
   years_of_experience: number;
 }
 
@@ -53,6 +66,11 @@ export interface AIParsingResult {
   ocr_required: boolean;
   warnings: string[];
   raw_text_length: number;
+  raw_text?: string;
+  parsing_confidence?: number;
+  section_confidences?: Record<string, number>;
+  missing_fields?: string[];
+  extraction_method?: string;
 }
 
 export interface AIJobMatchResult {
@@ -223,13 +241,20 @@ export const aiClientService = {
     return (await res.json()) as AIJobMatchResult[];
   },
 
-  async chatWithAgent(message: string, candidateProfile: any, history: any[], candidateId: string): Promise<any> {
+  async chatWithAgent(
+    message: string,
+    candidateProfile: any,
+    history: any[],
+    candidateId: string,
+    sessionId?: string
+  ): Promise<any> {
     const res = await fetch(`${this.baseUrl}/api/v1/agent/chat`, {
       method: "POST",
       headers: { "Content-Type": "application/json", ...this.userHeaders(candidateId) },
       body: JSON.stringify({
         message,
         candidate_id: candidateId,
+        session_id: sessionId || undefined,
         candidate_profile: candidateProfile,
         conversation_history: history,
       }),
@@ -242,13 +267,20 @@ export const aiClientService = {
     return res.json();
   },
 
-  async streamAgentChat(message: string, candidateProfile: any, history: any[], candidateId: string): Promise<globalThis.Response> {
+  async streamAgentChat(
+    message: string,
+    candidateProfile: any,
+    history: any[],
+    candidateId: string,
+    sessionId?: string
+  ): Promise<globalThis.Response> {
     const res = await fetch(`${this.baseUrl}/api/v1/agent/chat/stream`, {
       method: "POST",
       headers: { "Content-Type": "application/json", ...this.userHeaders(candidateId) },
       body: JSON.stringify({
         message,
         candidate_id: candidateId,
+        session_id: sessionId || undefined,
         candidate_profile: candidateProfile,
         conversation_history: history,
         stream: true,
@@ -259,6 +291,60 @@ export const aiClientService = {
       throw new Error(`Agent stream failed with status ${res.status}`);
     }
     return res;
+  },
+
+  async getAgentStatus(): Promise<any> {
+    const res = await fetch(`${this.baseUrl}/api/v1/agent/status`, {
+      headers: { ...this.authHeaders() },
+      signal: AbortSignal.timeout(5000),
+    });
+    if (!res.ok) throw new Error(`Agent status check failed (${res.status})`);
+    return res.json();
+  },
+
+  async listAgentSessions(candidateId: string): Promise<any> {
+    const res = await fetch(`${this.baseUrl}/api/v1/agent/sessions`, {
+      headers: { ...this.userHeaders(candidateId) },
+      signal: AbortSignal.timeout(10000),
+    });
+    if (!res.ok) throw new Error(`Failed to list agent sessions (${res.status})`);
+    return res.json();
+  },
+
+  async createAgentSession(candidateId: string, title?: string): Promise<any> {
+    const res = await fetch(`${this.baseUrl}/api/v1/agent/sessions`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...this.userHeaders(candidateId) },
+      body: JSON.stringify({ title: title || "New Conversation" }),
+      signal: AbortSignal.timeout(10000),
+    });
+    if (!res.ok) throw new Error(`Failed to create agent session (${res.status})`);
+    return res.json();
+  },
+
+  async getAgentSession(candidateId: string, sessionId: string): Promise<any> {
+    const res = await fetch(`${this.baseUrl}/api/v1/agent/sessions/${encodeURIComponent(sessionId)}`, {
+      headers: { ...this.userHeaders(candidateId) },
+      signal: AbortSignal.timeout(10000),
+    });
+    if (!res.ok) {
+      const errData = (await res.json().catch(() => ({}))) as any;
+      throw new Error(errData?.detail || `Failed to load agent session (${res.status})`);
+    }
+    return res.json();
+  },
+
+  async deleteAgentSession(candidateId: string, sessionId: string): Promise<any> {
+    const res = await fetch(`${this.baseUrl}/api/v1/agent/sessions/${encodeURIComponent(sessionId)}`, {
+      method: "DELETE",
+      headers: { ...this.userHeaders(candidateId) },
+      signal: AbortSignal.timeout(10000),
+    });
+    if (!res.ok) {
+      const errData = (await res.json().catch(() => ({}))) as any;
+      throw new Error(errData?.detail || `Failed to delete agent session (${res.status})`);
+    }
+    return res.json();
   },
 
   async confirmAgentAction(userId: string, confirmationToken: string, approve = true): Promise<any> {
@@ -305,7 +391,13 @@ export const aiClientService = {
     return res.json();
   },
 
-  async indexResumeForRag(candidateId: string, documentId: string, text: string, sourceName: string): Promise<any> {
+  async indexResumeForRag(
+    candidateId: string,
+    documentId: string,
+    text: string,
+    sourceName: string,
+    parsedProfile?: Record<string, any>
+  ): Promise<any> {
     const res = await fetch(`${this.baseUrl}/api/v1/rag/index`, {
       method: "POST",
       headers: { "Content-Type": "application/json", ...this.userHeaders(candidateId) },
@@ -314,6 +406,7 @@ export const aiClientService = {
         document_id: documentId,
         text,
         source_name: sourceName,
+        parsed_profile: parsedProfile || undefined,
       }),
       signal: AbortSignal.timeout(15000),
     });
@@ -324,13 +417,14 @@ export const aiClientService = {
     return res.json();
   },
 
-  async queryRag(question: string, candidateId: string, topK = 4): Promise<any> {
+  async queryRag(question: string, candidateId: string, topK = 4, documentId?: string): Promise<any> {
     const res = await fetch(`${this.baseUrl}/api/v1/rag/query`, {
       method: "POST",
       headers: { "Content-Type": "application/json", ...this.userHeaders(candidateId) },
       body: JSON.stringify({
         question,
         candidate_id: candidateId,
+        document_id: documentId || undefined,
         top_k: topK,
       }),
       signal: AbortSignal.timeout(15000),
